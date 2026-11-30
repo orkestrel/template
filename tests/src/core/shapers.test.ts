@@ -8,8 +8,18 @@ import {
 	templateToMarkdown,
 } from '@src/core'
 import { createContract } from '@orkestrel/contract'
-import { isTextNode, parseDocument, renderHTML } from '@orkestrel/html'
-import { parseMarkdown, renderMarkdown } from '@orkestrel/markdown'
+import { isElementNode, isTextNode, parseDocument, renderHTML, walkNodes } from '@orkestrel/html'
+import {
+	isHeadingNode,
+	isImageNode,
+	isLinkNode,
+	isListNode,
+	isTextRun,
+	markdownToHTML,
+	parseMarkdown,
+	renderMarkdown,
+	walkMarkdownNodes,
+} from '@orkestrel/markdown'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
@@ -139,6 +149,94 @@ describe('templateToMarkdown', () => {
 		const doc = templateToMarkdown(document, { name: 'Ada' })
 
 		expect(renderMarkdown(doc)).toContain('**Ada**')
+	})
+
+	it('keeps dynamic scalar link syntax as a literal text leaf with zero link nodes', () => {
+		const doc = templateToMarkdown('Hi {{ v }}', { v: '[x](javascript:alert(1))' })
+		const nodes = Array.from(walkMarkdownNodes(doc))
+
+		expect(nodes.some(isLinkNode)).toBe(false)
+		expect(
+			nodes.some((node) => isTextRun(node) && node.value === 'Hi [x](javascript:alert(1))'),
+		).toBe(true)
+	})
+
+	it('keeps dynamic scalar block syntax as literal text with zero injected headings or lists', () => {
+		const doc = templateToMarkdown('Hi {{ v }}', { v: '# Owned\n\n* list' })
+		const nodes = Array.from(walkMarkdownNodes(doc))
+
+		expect(nodes.some(isHeadingNode)).toBe(false)
+		expect(nodes.some(isListNode)).toBe(false)
+		expect(nodes.some((node) => isTextRun(node) && node.value === 'Hi # Owned\n\n* list')).toBe(
+			true,
+		)
+	})
+
+	it('strips javascript links from embedded MarkdownNode fill values while keeping label text', () => {
+		const doc = templateToMarkdown('Hi {{ m }}', {
+			m: parseMarkdown('[x](javascript:alert(1))'),
+		})
+		const nodes = Array.from(walkMarkdownNodes(doc))
+
+		expect(nodes.some((node) => isLinkNode(node) && node.href.includes('javascript:'))).toBe(false)
+		expect(nodes.some(isLinkNode)).toBe(false)
+		expect(nodes.some((node) => isTextRun(node) && node.value === 'x')).toBe(true)
+	})
+
+	it('drops embedded MarkdownNode images with unsafe src schemes', () => {
+		const doc = templateToMarkdown('Hi {{ m }}', {
+			m: parseMarkdown('![alt](javascript:alert(1))'),
+		})
+		const nodes = Array.from(walkMarkdownNodes(doc))
+
+		expect(nodes.some(isImageNode)).toBe(false)
+	})
+
+	it('unwraps template-authored links whose dynamic href resolves to an unsafe scheme', () => {
+		const doc = templateToMarkdown('[click]({{ url }})', { url: 'javascript:alert(1)' })
+		const nodes = Array.from(walkMarkdownNodes(doc))
+
+		expect(nodes.some(isLinkNode)).toBe(false)
+		expect(nodes.some((node) => isTextRun(node) && node.value === 'click')).toBe(true)
+	})
+
+	it('preserves template-authored heading syntax around dynamic fill scalars', () => {
+		const doc = templateToMarkdown('# Hello {{ name }}', { name: 'Ada' })
+		const first = doc.children[0]
+
+		expect(first !== undefined && isHeadingNode(first) ? first.level : undefined).toBe(1)
+		expect(renderMarkdown(doc)).toBe('# Hello Ada')
+	})
+
+	it('keeps raw HTML text in dynamic scalars escaped when projected through markdownToHTML', () => {
+		const markdown = templateToMarkdown('Report for {{ user }}', {
+			user: '<img src=x onerror=alert(1)>',
+		})
+		const html = markdownToHTML(markdown)
+		const htmlNodes = Array.from(walkNodes(html))
+
+		expect(htmlNodes.some((node) => isElementNode(node) && node.name === 'img')).toBe(false)
+		expect(
+			htmlNodes.some(
+				(node) => isTextNode(node) && node.value === 'Report for <img src=x onerror=alert(1)>',
+			),
+		).toBe(true)
+		expect(renderHTML(html)).toContain('&lt;img src=x onerror=alert(1)&gt;')
+	})
+
+	it('avoids sentinel collisions when template text and fill values contain PUA marker characters', () => {
+		const doc = templateToMarkdown('Prefix \uE000\uE0010\uE003 {{ v }}', {
+			v: '\uE000\uE0010\uE003\uE000\uE002\uE0010\uE003',
+		})
+		const nodes = Array.from(walkMarkdownNodes(doc))
+
+		expect(
+			nodes.some(
+				(node) =>
+					isTextRun(node) &&
+					node.value === 'Prefix \uE000\uE0010\uE003 \uE000\uE0010\uE003\uE000\uE002\uE0010\uE003',
+			),
+		).toBe(true)
 	})
 
 	it('throws INVALID when given an invalid document object', () => {

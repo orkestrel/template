@@ -1,6 +1,7 @@
 import { parseMatrix } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
+	cloneMatrixCaseWithObserved,
 	cloneMatrixWithConflictingRow,
 	cloneMatrixWithDroppedRow,
 	cloneMatrixWithSpokenWhy,
@@ -42,10 +43,20 @@ describe('setupServer', () => {
 		const fillCases = collectTemplateFillCases()
 		const combined = collectTemplateMatrixCases()
 
-		expect(managerCases).toHaveLength(36)
+		expect(managerCases).toHaveLength(102)
 		expect(fillCases).toHaveLength(30)
-		expect(combined).toHaveLength(66)
+		expect(combined).toHaveLength(132)
 		expect(combined.every((entry) => typeof entry.observed.outcome === 'string')).toBe(true)
+	})
+
+	it('clones a MatrixCase with an altered observed value without mutating the source case', () => {
+		const [sample] = collectManagerTransitionCases()
+		expect(sample).toBeDefined()
+		const mutated =
+			sample !== undefined ? cloneMatrixCaseWithObserved(sample, 'stored', 'diverged') : undefined
+
+		expect(mutated?.observed.stored).toBe('diverged')
+		expect(sample?.observed.stored).not.toBe('diverged')
 	})
 
 	it('clones a matrix with a dropped row without mutating the source matrix', () => {

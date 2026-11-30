@@ -27,20 +27,29 @@ export const TEMPLATE_MANAGER_STATES: readonly string[] = Object.freeze([
 /** Lists every `TemplateManager` operation or lookup modeled as a matrix event. */
 export const TEMPLATE_MANAGER_EVENTS: readonly string[] = Object.freeze([
 	'register',
+	'registerInstance',
 	'registerReplace',
 	'remove',
+	'removeAll',
+	'removeBatchHit',
+	'removeBatchPartial',
 	'clear',
 	'destroy',
 	'fill',
 	'validate',
 	'parameters',
 	'templateLookup',
+	'has',
+	'find',
+	'templates',
+	'count',
 ])
 
 /** Lists every target-presence guard value used in the manager lifecycle table. */
 export const TEMPLATE_MANAGER_GUARDS: readonly string[] = Object.freeze([
 	'targetAbsent',
 	'targetPresent',
+	'nonEmptyTargetAbsent',
 ])
 
 const TEMPLATE_MANAGER_EMIT_MAP: Readonly<
@@ -106,6 +115,18 @@ function executeManagerEvent(manager: TemplateManager, event: string): string {
 			if (error !== undefined) throw error
 			return 'registered'
 		}
+		case 'registerInstance': {
+			const instance = new Template({
+				id: 'tpl',
+				name: 'tpl',
+				content: 'Hi {{name}}',
+				placeholders: [{ name: 'name' }],
+			})
+			const error = captureError(() => manager.register(instance))
+			if (isTemplateError(error)) return error.code
+			if (error !== undefined) throw error
+			return 'registered'
+		}
 		case 'registerReplace': {
 			const existed = manager.has('tpl')
 			const error = captureError(() =>
@@ -125,6 +146,19 @@ function executeManagerEvent(manager: TemplateManager, event: string): string {
 		}
 		case 'remove':
 			return manager.remove('tpl') ? 'removed' : 'absent'
+		case 'removeAll': {
+			const hadEntries = manager.count > 0
+			manager.remove()
+			return hadEntries ? 'removed' : 'empty'
+		}
+		case 'removeBatchHit':
+			return manager.remove(['tpl']) ? 'removed' : 'absent'
+		case 'removeBatchPartial': {
+			const existed = manager.has('tpl')
+			const removed = manager.remove(['tpl', 'missing'])
+			if (removed) return 'unexpected:true'
+			return existed ? 'partial' : 'absent'
+		}
 		case 'clear':
 			manager.clear()
 			return 'cleared'
@@ -157,6 +191,14 @@ function executeManagerEvent(manager: TemplateManager, event: string): string {
 		}
 		case 'templateLookup':
 			return manager.template('tpl') === undefined ? 'absent' : 'found'
+		case 'has':
+			return manager.has('tpl') ? 'present' : 'absent'
+		case 'find':
+			return manager.find({ name: 'tpl' }).length > 0 ? 'found' : 'absent'
+		case 'templates':
+			return manager.templates().length > 0 ? 'listed' : 'empty'
+		case 'count':
+			return manager.count > 0 ? 'counted' : 'zero'
 		default:
 			throw new Error(`Unknown manager event: ${event}`)
 	}
@@ -174,7 +216,14 @@ export function runManagerTransitionCase(
 		TEMPLATE_MANAGER_EMIT_EVENTS,
 	)
 
-	if (fromState === 'registered') {
+	if (fromState === 'absent' && guard === 'nonEmptyTargetAbsent') {
+		manager.register({
+			id: 'other',
+			name: 'other',
+			content: 'Other {{name}}',
+			placeholders: [{ name: 'name' }],
+		})
+	} else if (fromState === 'registered') {
 		manager.register({
 			id: 'tpl',
 			name: 'tpl',
@@ -190,6 +239,13 @@ export function runManagerTransitionCase(
 				content: 'Hi {{name}}',
 				placeholders: [{ name: 'name' }],
 			})
+		} else if (guard === 'nonEmptyTargetAbsent') {
+			manager.register({
+				id: 'other',
+				name: 'other',
+				content: 'Other {{name}}',
+				placeholders: [{ name: 'name' }],
+			})
 		}
 	}
 
@@ -201,11 +257,12 @@ export function runManagerTransitionCase(
 	const emitted = TEMPLATE_MANAGER_EMIT_EVENTS.filter((name) => recorders[name].count > 0)
 	const emits = emitted.length === 0 ? 'none' : emitted.join(',')
 	const to = manager.emitter.destroyed ? 'destroyed' : manager.has('tpl') ? 'registered' : 'absent'
+	const stored = manager.has('tpl') || manager.count > 0 ? 'present' : 'empty'
 
 	return {
 		label: `${fromState}/${event}/${guard}`,
 		subject: { surface: 'manager', from: fromState, event, guard },
-		observed: { to, outcome, emits },
+		observed: { to, outcome, emits, stored },
 	}
 }
 
@@ -213,8 +270,10 @@ export function runManagerTransitionCase(
 export function collectManagerTransitionCases(): readonly MatrixCase[] {
 	const arrangements: ReadonlyArray<readonly [from: string, guard: string]> = [
 		['absent', 'targetAbsent'],
+		['absent', 'nonEmptyTargetAbsent'],
 		['registered', 'targetPresent'],
 		['destroyed', 'targetAbsent'],
+		['destroyed', 'nonEmptyTargetAbsent'],
 		['destroyed', 'targetPresent'],
 	]
 	return arrangements.flatMap(([fromState, guard]) =>
@@ -357,6 +416,18 @@ export function cloneMatrixWithTransitionTarget(matrix: Matrix, id: string, to: 
 					}
 				: row,
 		),
+	}
+}
+
+/** Clones a `MatrixCase` with one observed outcome value overwritten for negative-control testing. */
+export function cloneMatrixCaseWithObserved(
+	entry: MatrixCase,
+	key: string,
+	value: MatrixValue,
+): MatrixCase {
+	return {
+		...entry,
+		observed: { ...entry.observed, [key]: value },
 	}
 }
 

@@ -8,8 +8,8 @@ import {
 	templateToHTML,
 	templateToMarkdown,
 } from '@src/core'
-import { parseDocument, renderHTML } from '@orkestrel/html'
-import { parseMarkdown, renderMarkdown } from '@orkestrel/markdown'
+import { isElementNode, isTextNode, parseDocument, renderHTML, walkNodes } from '@orkestrel/html'
+import { markdownToHTML, parseMarkdown, renderMarkdown } from '@orkestrel/markdown'
 import {
 	captureError,
 	collectMatrixOwed,
@@ -26,6 +26,7 @@ import {
 import { readMatrix } from '@orkestrel/test/server'
 import { describe, expect, it } from 'vitest'
 import {
+	cloneMatrixCaseWithObserved,
 	cloneMatrixWithConflictingRow,
 	cloneMatrixWithDroppedRow,
 	cloneMatrixWithSpokenWhy,
@@ -136,6 +137,223 @@ const QWEN35_CHAT_TEMPLATE = [
 	'{% endif -%}',
 ].join('')
 
+const SMOLLM2_CHAT_TEMPLATE =
+	"{% for message in messages %}{% if loop.first and messages[0]['role'] != 'system' %}{{ '<|im_start|>system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face<|im_end|>\n' }}{% endif %}{{'<|im_start|>' + message['role'] + '\n' + message['content'] + '<|im_end|>' + '\n'}}{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant\n' }}{% endif %}"
+
+const SYNTH_10FEAT_TEMPLATE = [
+	'{%- macro format_pair(label, item, prefix="item") -%}',
+	'{{- prefix ~ ":" ~ label ~ "=" ~ item.strip() -}}',
+	'{%- endmacro -%}',
+	'{%- set state = namespace(count=0) -%}',
+	'{%- if tools is defined and tools -%}',
+	'TOOLS:\n',
+	'{%- for tool in tools -%}',
+	'{{- tool | tojson }}\n',
+	'{%- endfor -%}',
+	'{%- endif -%}',
+	'{%- for msg in messages[::-1] -%}',
+	'{%- if msg.content is string and "secret" not in msg.content -%}',
+	'{%- set state.count = state.count + 1 -%}',
+	'{%- endif -%}',
+	'{%- endfor -%}',
+	'COUNT={{ state.count }}\n',
+	'{%- for msg in messages -%}',
+	'{%- if msg.role == "user" -%}',
+	'{{ loop.index0 }}/{{ loop.length }}:{{ format_pair(msg.role, msg.content.lstrip("-").rstrip("!"), prefix="U") }}|first={{ loop.first }}|last={{ loop.last }}{% if not loop.first %}|prev={{ loop.previtem.role }}{% endif %}{% if not loop.last %}|next={{ loop.nextitem.role }}{% endif %}\n',
+	'{%- elif msg.role == "assistant" -%}',
+	'{{ msg.content.split("|")[0] }}\n',
+	'{%- if msg.tool_calls is defined and msg.tool_calls -%}',
+	'{%- for tc in msg.tool_calls -%}',
+	'{%- if tc.function.arguments is mapping -%}',
+	'{%- for k, v in tc.function.arguments | items -%}',
+	'ARG:{{ k }}={{ v if v is string else v | tojson }}\n',
+	'{%- endfor -%}',
+	'{%- endif -%}',
+	'{%- endfor -%}',
+	'{%- endif -%}',
+	'{%- endif -%}',
+	'{%- endfor -%}',
+	'{%- if add_generation_prompt -%}GEN{%- endif -%}',
+].join('')
+
+const C3_GOLDEN_TEMPLATES: Readonly<Record<string, string>> = Object.freeze({
+	smollm2: SMOLLM2_CHAT_TEMPLATE,
+	qwen35: QWEN35_CHAT_TEMPLATE,
+	'synth-10feat': SYNTH_10FEAT_TEMPLATE,
+})
+
+const C3_GOLDEN_VECTORS = Object.freeze([
+	{
+		id: 'smollm2-1',
+		templateName: 'smollm2',
+		context: {
+			messages: [{ role: 'user', content: 'Summarize status.' }],
+			add_generation_prompt: true,
+		},
+		expected:
+			'<|im_start|>system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face<|im_end|>\n<|im_start|>user\nSummarize status.<|im_end|>\n<|im_start|>assistant\n',
+	},
+	{
+		id: 'smollm2-2',
+		templateName: 'smollm2',
+		context: {
+			messages: [
+				{ role: 'system', content: 'Be brief.' },
+				{ role: 'user', content: 'Ping' },
+				{ role: 'assistant', content: 'Pong' },
+				{ role: 'user', content: 'Again' },
+			],
+			add_generation_prompt: true,
+		},
+		expected:
+			'<|im_start|>system\nBe brief.<|im_end|>\n<|im_start|>user\nPing<|im_end|>\n<|im_start|>assistant\nPong<|im_end|>\n<|im_start|>user\nAgain<|im_end|>\n<|im_start|>assistant\n',
+	},
+	{
+		id: 'smollm2-3',
+		templateName: 'smollm2',
+		context: {
+			messages: [
+				{ role: 'system', content: 'Be brief.' },
+				{ role: 'user', content: 'Done.' },
+			],
+			add_generation_prompt: false,
+		},
+		expected: '<|im_start|>system\nBe brief.<|im_end|>\n<|im_start|>user\nDone.<|im_end|>\n',
+	},
+	{
+		id: 'qwen35-1',
+		templateName: 'qwen35',
+		context: {
+			messages: [
+				{ role: 'system', content: 'Be terse.' },
+				{ role: 'user', content: 'Hello.' },
+			],
+			add_generation_prompt: true,
+			enable_thinking: false,
+		},
+		expected:
+			'<|im_start|>systemBe terse.<|im_end|>\n<|im_start|>user\nHello.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n',
+	},
+	{
+		id: 'qwen35-2',
+		templateName: 'qwen35',
+		context: {
+			messages: [{ role: 'user', content: 'Think step by step.' }],
+			add_generation_prompt: true,
+			enable_thinking: true,
+		},
+		expected: '<|im_start|>user\nThink step by step.<|im_end|>\n<|im_start|>assistant\n<think>\n',
+	},
+	{
+		id: 'qwen35-3',
+		templateName: 'qwen35',
+		context: {
+			messages: [
+				{ role: 'system', content: 'Use tools.' },
+				{ role: 'user', content: 'Check status.' },
+				{
+					role: 'assistant',
+					content: '',
+					tool_calls: [{ function: { name: 'lookup', arguments: { q: 'status', limit: 3 } } }],
+				},
+				{ role: 'tool', content: 'ok-1' },
+				{ role: 'tool', content: 'ok-2' },
+			],
+			tools: [
+				{
+					type: 'function',
+					function: {
+						name: 'lookup',
+						description: 'Look up status',
+						parameters: { type: 'object', required: ['q'] },
+					},
+				},
+			],
+			add_generation_prompt: true,
+			enable_thinking: false,
+		},
+		expected:
+			'<|im_start|>system\nUse tools.\n\n# Tools\n<tools>\n{"type": "function", "function": {"name": "lookup", "description": "Look up status", "parameters": {"type": "object", "required": ["q"]}}}\n</tools><|im_end|>\n<|im_start|>user\nCheck status.<|im_end|>\n<|im_start|>assistant\n<tool_call>\n<function=lookup>\n<parameter=q>\nstatus\n</parameter>\n<parameter=limit>\n3\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\nok-1\n</tool_response>\n<tool_response>\nok-2\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n',
+	},
+	{
+		id: 'qwen35-4',
+		templateName: 'qwen35',
+		context: {
+			messages: [
+				{ role: 'user', content: 'First question.' },
+				{ role: 'assistant', content: '<think>\ninternal\n</think>\nFirst answer.' },
+				{ role: 'user', content: 'Follow up.' },
+			],
+			add_generation_prompt: true,
+			enable_thinking: true,
+		},
+		expected:
+			'<|im_start|>user\nFirst question.<|im_end|>\n<|im_start|>assistant\nFirst answer.<|im_end|>\n<|im_start|>user\nFollow up.<|im_end|>\n<|im_start|>assistant\n<think>\n',
+	},
+	{
+		id: 'qwen35-5',
+		templateName: 'qwen35',
+		context: {
+			messages: [
+				{ role: 'user', content: 'Check.' },
+				{ role: 'assistant', content: 'Done.', reasoning_content: 'checking' },
+				{ role: 'user', content: 'Next.' },
+			],
+			add_generation_prompt: false,
+		},
+		expected:
+			'<|im_start|>user\nCheck.<|im_end|>\n<|im_start|>assistant\nDone.<|im_end|>\n<|im_start|>user\nNext.<|im_end|>\n',
+	},
+	{
+		id: 'qwen35-6',
+		templateName: 'qwen35',
+		context: {
+			messages: [
+				{ role: 'user', content: 'Initial.' },
+				{ role: 'assistant', content: '<think>\nthought\n</think>\nReply.' },
+				{ role: 'user', content: '<tool_response>wrapped</tool_response>' },
+			],
+			add_generation_prompt: true,
+			enable_thinking: false,
+		},
+		expected:
+			'<|im_start|>user\nInitial.<|im_end|>\n<|im_start|>assistant\n<think>\nthought\n</think>\n\nReply.<|im_end|>\n<|im_start|>user\n<tool_response>wrapped</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n',
+	},
+	{
+		id: 'synth-10feat-1',
+		templateName: 'synth-10feat',
+		context: {
+			messages: [
+				{ role: 'user', content: '-- hello! ' },
+				{
+					role: 'assistant',
+					content: 'first|second',
+					tool_calls: [{ function: { name: 'ping', arguments: { host: 'local', count: 2 } } }],
+				},
+				{ role: 'user', content: 'secret ignored' },
+			],
+			tools: [
+				{
+					type: 'function',
+					function: { name: 'ping', description: 'Ping host', parameters: {} },
+				},
+			],
+			add_generation_prompt: true,
+		},
+		expected:
+			'TOOLS:{"type": "function", "function": {"name": "ping", "description": "Ping host", "parameters": {}}}COUNT=20/3:U:user=hello!|first=True|last=False|next=assistantfirstARG:host=localARG:count=22/3:U:user=secret ignored|first=False|last=True|prev=assistantGEN',
+	},
+	{
+		id: 'synth-10feat-2',
+		templateName: 'synth-10feat',
+		context: {
+			messages: [{ role: 'user', content: 'alpha' }],
+			add_generation_prompt: false,
+		},
+		expected: 'COUNT=10/1:U:user=alpha|first=True|last=True',
+	},
+])
+
 describe('integration — Qwen3.5 chat template', () => {
 	it('renders tools, multimodal vision ids, tool_calls, grouped tool responses, and thinking toggle', () => {
 		const tree = createTemplateTree({ source: QWEN35_CHAT_TEMPLATE })
@@ -202,6 +420,26 @@ describe('integration — Qwen3.5 chat template', () => {
 	})
 })
 
+describe('integration — minja C3 differential golden vectors', () => {
+	it.for(C3_GOLDEN_VECTORS)('matches llama-server minja output for $id', (vector) => {
+		const source = C3_GOLDEN_TEMPLATES[vector.templateName]
+		expect(source).toBeDefined()
+		const tree = createTemplateTree({ source: source ?? '' })
+
+		expect(tree.evaluate(vector.context)).toBe(vector.expected)
+	})
+
+	it.for(Object.entries(C3_GOLDEN_TEMPLATES))(
+		'round-trips template AST for %s without drift',
+		([, source]) => {
+			const first = compileTemplate(source)
+			const second = compileTemplate(renderTemplate(first))
+
+			expect(second).toEqual(first)
+		},
+	)
+})
+
 describe('integration — HTML and Markdown safe pipeline', () => {
 	it('projects mixed plain strings, untrusted HTML, and Markdown safely into both targets', () => {
 		const source = 'Report for {{ user }}: {{ badge }} — {{ note }}'
@@ -213,6 +451,10 @@ describe('integration — HTML and Markdown safe pipeline', () => {
 
 		const html = renderHTML(templateToHTML(source, values))
 		const markdown = renderMarkdown(templateToMarkdown(source, values))
+		const markdownHTML = markdownToHTML(
+			templateToMarkdown('Report for {{ user }}', { user: values.user }),
+		)
+		const markdownHTMLNodes = Array.from(walkNodes(markdownHTML))
 
 		expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
 		expect(html).toContain('<strong>verified</strong>')
@@ -220,6 +462,13 @@ describe('integration — HTML and Markdown safe pipeline', () => {
 		expect(html).not.toContain('<script')
 		expect(markdown).toContain('verified')
 		expect(markdown).not.toContain('evil()')
+		expect(markdownHTMLNodes.some((node) => isElementNode(node) && node.name === 'img')).toBe(false)
+		expect(
+			markdownHTMLNodes.some(
+				(node) => isTextNode(node) && node.value === 'Report for <img src=x onerror=alert(1)>',
+			),
+		).toBe(true)
+		expect(renderHTML(markdownHTML)).toContain('&lt;img src=x onerror=alert(1)&gt;')
 	})
 })
 
@@ -228,11 +477,12 @@ const TEMPLATE_MATRIX = readMatrix(MATRIX_DIRECTORY, 'template')
 const MANAGER_GUARDS = [
 	{ surface: 'manager', guard: 'targetAbsent' },
 	{ surface: 'manager', guard: 'targetPresent' },
+	{ surface: 'manager', guard: 'nonEmptyTargetAbsent' },
 ]
 
 describe('integration — template decision matrix', () => {
 	it('passes structural and static conflict scans across ruled and today views', () => {
-		expect(TEMPLATE_MATRIX.rows).toHaveLength(42)
+		expect(TEMPLATE_MATRIX.rows).toHaveLength(95)
 		expect(TEMPLATE_MATRIX.findings).toEqual([])
 		expect(scanMatrix(TEMPLATE_MATRIX)).toEqual([])
 		expect(scanMatrixConflicts(TEMPLATE_MATRIX.rows, 'ruled')).toEqual([])
@@ -297,6 +547,14 @@ describe('integration — template decision matrix', () => {
 				TEMPLATE_MATRIX,
 				managerCases.map((entry) => entry.subject),
 				'emits',
+				'today',
+			),
+		).toEqual([])
+		expect(
+			scanMatrixSilent(
+				TEMPLATE_MATRIX,
+				managerCases.map((entry) => entry.subject),
+				'stored',
 				'today',
 			),
 		).toEqual([])
@@ -375,7 +633,7 @@ describe('integration — matrix planted-fault negative controls', () => {
 	})
 
 	it('catches a terminal-state exit through scanMatrixTransitions', () => {
-		const mutated = cloneMatrixWithTransitionTarget(TEMPLATE_MATRIX, 'template-19', 'registered')
+		const mutated = cloneMatrixWithTransitionTarget(TEMPLATE_MATRIX, 'template-47', 'registered')
 		const findings = scanMatrixTransitions(mutated, {
 			states: TEMPLATE_MANAGER_STATES,
 			events: TEMPLATE_MANAGER_EVENTS,
@@ -397,11 +655,30 @@ describe('integration — matrix planted-fault negative controls', () => {
 	it('catches a non-terminal deadlock sink through scanMatrixTransitions', () => {
 		const withoutRemove = cloneMatrixWithTransitionTarget(
 			TEMPLATE_MATRIX,
-			'template-12',
+			'template-33',
 			'registered',
 		)
-		const withoutClear = cloneMatrixWithTransitionTarget(withoutRemove, 'template-13', 'registered')
-		const trapped = cloneMatrixWithTransitionTarget(withoutClear, 'template-14', 'registered')
+		const withoutRemoveAll = cloneMatrixWithTransitionTarget(
+			withoutRemove,
+			'template-34',
+			'registered',
+		)
+		const withoutBatchHit = cloneMatrixWithTransitionTarget(
+			withoutRemoveAll,
+			'template-35',
+			'registered',
+		)
+		const withoutBatchPartial = cloneMatrixWithTransitionTarget(
+			withoutBatchHit,
+			'template-36',
+			'registered',
+		)
+		const withoutClear = cloneMatrixWithTransitionTarget(
+			withoutBatchPartial,
+			'template-37',
+			'registered',
+		)
+		const trapped = cloneMatrixWithTransitionTarget(withoutClear, 'template-38', 'registered')
 		const findings = scanMatrixTransitions(trapped, {
 			states: TEMPLATE_MANAGER_STATES,
 			events: TEMPLATE_MANAGER_EVENTS,
@@ -423,13 +700,53 @@ describe('integration — matrix planted-fault negative controls', () => {
 	it('catches an ungrounded prose concept through scanMatrixSpoken', () => {
 		const mutated = cloneMatrixWithSpokenWhy(
 			TEMPLATE_MATRIX,
-			'template-36',
+			'template-89',
 			'Substitutes value when fallback is present.',
 		)
 		const findings = scanMatrixSpoken(mutated, TEMPLATE_SPOKEN_RULES)
 
 		expect(
-			findings.some((finding) => finding.id === 'template-36' && finding.rule === 'condition'),
+			findings.some((finding) => finding.id === 'template-89' && finding.rule === 'condition'),
+		).toBe(true)
+	})
+
+	it('catches diverged subject outcomes through scanMatrixCases naming the row id and column', () => {
+		const cases = collectManagerTransitionCases()
+		const destroyCase = cases.find((entry) => entry.label === 'registered/destroy/targetPresent')
+		const registerCase = cases.find((entry) => entry.label === 'registered/register/targetPresent')
+		expect(destroyCase).toBeDefined()
+		expect(registerCase).toBeDefined()
+
+		const storedDiverged =
+			destroyCase !== undefined
+				? cloneMatrixCaseWithObserved(destroyCase, 'stored', 'present')
+				: undefined
+		const emitsDiverged =
+			registerCase !== undefined
+				? cloneMatrixCaseWithObserved(registerCase, 'emits', 'register')
+				: undefined
+		const storedFindings =
+			storedDiverged !== undefined
+				? scanMatrixCases(TEMPLATE_MATRIX, [storedDiverged], 'today')
+				: []
+		const emitsFindings =
+			emitsDiverged !== undefined ? scanMatrixCases(TEMPLATE_MATRIX, [emitsDiverged], 'today') : []
+
+		expect(
+			storedFindings.some(
+				(finding) =>
+					finding.id === 'template-38' &&
+					finding.rule === 'outcome' &&
+					finding.detail.includes('stored'),
+			),
+		).toBe(true)
+		expect(
+			emitsFindings.some(
+				(finding) =>
+					finding.id === 'template-30' &&
+					finding.rule === 'outcome' &&
+					finding.detail.includes('emits'),
+			),
 		).toBe(true)
 	})
 })

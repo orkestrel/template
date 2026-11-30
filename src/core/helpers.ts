@@ -2307,37 +2307,41 @@ export function callTemplateExpression(
 }
 
 /**
- * Executes a sequence of compiled {@link TemplateNode}s in order, threading
- * lexical `set` and `macro` bindings into subsequent siblings until a loop
- * control (`break` or `continue`) terminates the run.
+ * Executes a sequence of compiled {@link TemplateNode}s in order, tagging each
+ * emitted part with whether it came from literal template text (`true`) or a
+ * dynamic expression/placeholder (`false`).
  *
  * @param nodes - The nodes to execute in order
  * @param frames - Active lexical scope frames
  * @param namespaces - Evaluation-owned mutable namespace registry
  * @param options - Optional evaluation settings
  * @param callDepth - Current macro call depth. Default: `0`
- * @returns The emitted parts, updated scope frames, and optional loop control signal
+ * @returns The tagged emitted parts, updated scope frames, and optional loop control signal
  *
  * @example
  * ```ts
- * import { executeTemplateNodes } from '@orkestrel/template'
+ * import { runTemplateNodes } from '@orkestrel/template'
  *
- * executeTemplateNodes([{ syntax: 'text', value: 'Hi' }], [new Map()], new Map())[0] // ['Hi']
+ * runTemplateNodes([{ syntax: 'text', value: 'Hi' }], [new Map()], new Map())[0] // [[true, 'Hi']]
  * ```
  */
-export function executeTemplateNodes(
+export function runTemplateNodes(
 	nodes: readonly TemplateNode[],
 	frames: TemplateScope,
 	namespaces: Map<TemplateNamespace, Map<string, TemplateRuntimeValue>>,
 	options?: TemplateEvaluateOptions,
 	callDepth = 0,
 ): readonly [
-	parts: readonly TemplatePart[],
+	parts: ReadonlyArray<readonly [literal: boolean, part: TemplatePart]>,
 	frames: TemplateScope,
 	control: 'break' | 'continue' | undefined,
 ] {
 	const steps: Array<
-		readonly [readonly TemplatePart[], TemplateScope, 'break' | 'continue' | undefined]
+		readonly [
+			ReadonlyArray<readonly [literal: boolean, part: TemplatePart]>,
+			TemplateScope,
+			'break' | 'continue' | undefined,
+		]
 	> = []
 	for (const node of nodes) {
 		const previous = steps.at(-1)
@@ -2345,21 +2349,21 @@ export function executeTemplateNodes(
 		const active = previous?.[1] ?? frames
 		switch (node.syntax) {
 			case 'document':
-				steps.push(executeTemplateNodes(node.children, active, namespaces, options, callDepth))
+				steps.push(runTemplateNodes(node.children, active, namespaces, options, callDepth))
 				break
 			case 'text':
-				steps.push([[node.value], active, undefined])
+				steps.push([[[true, node.value]], active, undefined])
 				break
 			case 'comment':
 				steps.push([[], active, undefined])
 				break
 			case 'html': {
 				const sanitized = createHTML(node.document).sanitize(options?.sanitize).document
-				steps.push([[sanitized], active, undefined])
+				steps.push([[[false, sanitized]], active, undefined])
 				break
 			}
 			case 'markdown':
-				steps.push([[node.document], active, undefined])
+				steps.push([[[false, node.document]], active, undefined])
 				break
 			case 'placeholder': {
 				const rawRecord: Record<string, unknown> = {}
@@ -2381,19 +2385,19 @@ export function executeTemplateNodes(
 								? resolved
 								: { category: 'document', children: [resolved] }
 						steps.push([
-							[createHTML(document).sanitize(options?.sanitize).document],
+							[[false, createHTML(document).sanitize(options?.sanitize).document]],
 							active,
 							undefined,
 						])
 					} else if (isMarkdownNode(resolved)) {
-						steps.push([[resolved], active, undefined])
+						steps.push([[[false, resolved]], active, undefined])
 					} else {
-						steps.push([[formatValue(resolved, locale)], active, undefined])
+						steps.push([[[false, formatValue(resolved, locale)]], active, undefined])
 					}
 				} else if (missing === 'literal') {
-					steps.push([[node.raw], active, undefined])
+					steps.push([[[false, node.raw]], active, undefined])
 				} else if (missing === 'empty' || !required) {
-					steps.push([[''], active, undefined])
+					steps.push([[[false, '']], active, undefined])
 				} else {
 					throw new TemplateError('MISSING', `Missing required placeholder(s): ${node.name}`, {
 						missing: [node.name],
@@ -2415,14 +2419,14 @@ export function executeTemplateNodes(
 							? evaluated
 							: { category: 'document', children: [evaluated] }
 					steps.push([
-						[createHTML(document).sanitize(options?.sanitize).document],
+						[[false, createHTML(document).sanitize(options?.sanitize).document]],
 						active,
 						undefined,
 					])
 				} else if (isMarkdownNode(evaluated)) {
-					steps.push([[evaluated], active, undefined])
+					steps.push([[[false, evaluated]], active, undefined])
 				} else {
-					steps.push([[renderTemplateValue(evaluated)], active, undefined])
+					steps.push([[[false, renderTemplateValue(evaluated)]], active, undefined])
 				}
 				break
 			}
@@ -2432,15 +2436,19 @@ export function executeTemplateNodes(
 				)
 					? node.body
 					: (node.alternate ?? [])
-				steps.push(executeTemplateNodes(branch, active, namespaces, options, callDepth))
+				steps.push(runTemplateNodes(branch, active, namespaces, options, callDepth))
 				break
 			}
 			case 'for': {
 				const items = collectTemplateItems(
 					evaluateTemplateExpression(node.sequence, active, namespaces, options, callDepth),
 				)
-				const turns: Array<readonly [readonly TemplatePart[], 'break' | 'continue' | undefined]> =
-					[]
+				const turns: Array<
+					readonly [
+						ReadonlyArray<readonly [literal: boolean, part: TemplatePart]>,
+						'break' | 'continue' | undefined,
+					]
+				> = []
 				for (const [index0, item] of items.entries()) {
 					if (turns.at(-1)?.[1] === 'break') break
 					const loopFrame = new Map<string, TemplateRuntimeValue>()
@@ -2465,7 +2473,7 @@ export function executeTemplateNodes(
 						previtem: index0 > 0 ? items[index0 - 1] : undefined,
 						nextitem: index0 + 1 < items.length ? items[index0 + 1] : undefined,
 					})
-					const [parts, , control] = executeTemplateNodes(
+					const [parts, , control] = runTemplateNodes(
 						node.body,
 						[...active, loopFrame],
 						namespaces,
@@ -2522,6 +2530,40 @@ export function executeTemplateNodes(
 }
 
 /**
+ * Executes a sequence of compiled {@link TemplateNode}s in order, threading
+ * lexical `set` and `macro` bindings into subsequent siblings until a loop
+ * control (`break` or `continue`) terminates the run.
+ *
+ * @param nodes - The nodes to execute in order
+ * @param frames - Active lexical scope frames
+ * @param namespaces - Evaluation-owned mutable namespace registry
+ * @param options - Optional evaluation settings
+ * @param callDepth - Current macro call depth. Default: `0`
+ * @returns The emitted parts, updated scope frames, and optional loop control signal
+ *
+ * @example
+ * ```ts
+ * import { executeTemplateNodes } from '@orkestrel/template'
+ *
+ * executeTemplateNodes([{ syntax: 'text', value: 'Hi' }], [new Map()], new Map())[0] // ['Hi']
+ * ```
+ */
+export function executeTemplateNodes(
+	nodes: readonly TemplateNode[],
+	frames: TemplateScope,
+	namespaces: Map<TemplateNamespace, Map<string, TemplateRuntimeValue>>,
+	options?: TemplateEvaluateOptions,
+	callDepth = 0,
+): readonly [
+	parts: readonly TemplatePart[],
+	frames: TemplateScope,
+	control: 'break' | 'continue' | undefined,
+] {
+	const [tagged, updated, control] = runTemplateNodes(nodes, frames, namespaces, options, callDepth)
+	return [tagged.map(([, part]) => part), updated, control]
+}
+
+/**
  * Renders one emitted {@link TemplatePart} to string text, sanitizing `HTMLNode`s
  * through `@orkestrel/html` and rendering `MarkdownNode`s through `@orkestrel/markdown`.
  *
@@ -2547,6 +2589,43 @@ export function renderTemplatePart(part: TemplatePart, options?: TemplateEvaluat
 }
 
 /**
+ * Evaluates a compiled {@link TemplateDocument} into tagged parts distinguishing
+ * template-authored literal text (`true`) from dynamic fill output (`false`).
+ *
+ * @param document - The compiled template document
+ * @param values - Optional runtime values record
+ * @param options - Optional evaluation, placeholder, and sanitize settings
+ * @returns The ordered list of tagged evaluated parts
+ *
+ * @example
+ * ```ts
+ * import { compileTemplate, evaluateTaggedTemplateParts } from '@orkestrel/template'
+ *
+ * evaluateTaggedTemplateParts(compileTemplate('Hi {{ name }}'), { name: 'Ada' })
+ * // [[true, 'Hi '], [false, 'Ada']]
+ * ```
+ */
+export function evaluateTaggedTemplateParts(
+	document: TemplateDocument,
+	values?: TemplateFillValues,
+	options?: TemplateEvaluateOptions,
+): ReadonlyArray<readonly [literal: boolean, part: TemplatePart]> {
+	if (!isTemplateDocument(document)) {
+		throw new TemplateError('INVALID', 'A template evaluates a valid TemplateDocument.')
+	}
+	const frame = new Map<string, TemplateRuntimeValue>()
+	if (values !== undefined) {
+		for (const [entryKey, entryValue] of Object.entries(values)) {
+			if (entryValue !== undefined) {
+				frame.set(entryKey, normalizeTemplateValue(entryValue))
+			}
+		}
+	}
+	const namespaces = new Map<TemplateNamespace, Map<string, TemplateRuntimeValue>>()
+	return runTemplateNodes(document.children, [frame], namespaces, options, 0)[0]
+}
+
+/**
  * Evaluates a compiled {@link TemplateDocument} into an ordered list of
  * tree-valued {@link TemplatePart}s (`string`, sanitized `HTMLNode`, or `MarkdownNode`).
  *
@@ -2567,20 +2646,7 @@ export function evaluateTemplateParts(
 	values?: TemplateFillValues,
 	options?: TemplateEvaluateOptions,
 ): readonly TemplatePart[] {
-	if (!isTemplateDocument(document)) {
-		throw new TemplateError('INVALID', 'A template evaluates a valid TemplateDocument.')
-	}
-	const frame = new Map<string, TemplateRuntimeValue>()
-	if (values !== undefined) {
-		for (const [entryKey, entryValue] of Object.entries(values)) {
-			if (entryValue !== undefined) {
-				frame.set(entryKey, normalizeTemplateValue(entryValue))
-			}
-		}
-	}
-	const namespaces = new Map<TemplateNamespace, Map<string, TemplateRuntimeValue>>()
-	const [parts] = executeTemplateNodes(document.children, [frame], namespaces, options, 0)
-	return parts
+	return evaluateTaggedTemplateParts(document, values, options).map(([, part]) => part)
 }
 
 /**

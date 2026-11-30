@@ -1,14 +1,17 @@
 # @orkestrel/template
 
-> A named, versionable template layer: `{{name}}` tokens in a `content`
-> string, resolved against a values record by a single-pass fill engine, and
-> registered and looked up by id through a self-owning `TemplateManager`.
+> A template registry, single-pass `{{name}}` filler, and compiled Jinja
+> `TemplateTree` compiler, evaluator, canonical renderer, and safe AST
+> projector into `@orkestrel/html` and `@orkestrel/markdown`.
 
-Declare a template with the `createTemplate` function, fill it against the
-values record your caller supplies, and register it in a `TemplateManager`
-where several templates are looked up by id. Reach for `validate` where you
-need to know which placeholders a fill would reject before you run it. Part of
-the `@orkestrel` line.
+Declare single-pass templates with `createTemplate` and manage collections by id
+through `createTemplateManager`, or compile Jinja chat templates into an
+immutable `TemplateTree` AST with `createTemplateTree` to evaluate values,
+round-trip canonical source through `renderTemplate`, and project safely into
+`@orkestrel/html` and `@orkestrel/markdown` (`templateToHTML`,
+`templateToMarkdown`). Reach for `validate` where you need to know which
+placeholders a single-pass fill would reject before you run it. Part of the
+`@orkestrel` line.
 
 ## Install
 
@@ -24,13 +27,24 @@ npm install @orkestrel/template
 ## Usage
 
 ```ts
-import { createTemplate, createTemplateManager } from '@orkestrel/template'
+import {
+	createTemplate,
+	createTemplateManager,
+	createTemplateTree,
+	templateToHTML,
+	templateToMarkdown,
+} from '@orkestrel/template'
 
 const greeting = createTemplate({ name: 'greeting', content: 'Hi {{name}}' })
 greeting.fill({ name: 'Ada' }) // 'Hi Ada'
 
 const templates = createTemplateManager({ templates: [greeting] })
 templates.fill(greeting.id, { name: 'Grace' }) // 'Hi Grace'
+
+const tree = createTemplateTree({ source: '{% for user in users %}Hello {{ user }}!{% endfor %}' })
+tree.evaluate({ users: ['Ada'] }) // 'Hello Ada!'
+templateToHTML('Hi {{ user }}', { user: 'Ada' })
+templateToMarkdown('# Hi {{ user }}', { user: 'Ada' })
 ```
 
 An unresolved required placeholder is governed by `TemplateFillOptions.missing`,
