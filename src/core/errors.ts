@@ -1,20 +1,23 @@
 import type { TemplateErrorCode } from './types.js'
 import { holds, INTRINSICS, isFunction, isObject } from '@orkestrel/contract'
+import { TEMPLATE_ERROR_CODES } from './constants.js'
 
-// Misuse of the template layer `throw`s a `TemplateError` carrying a
-// machine-readable `code`, so a `catch` branches on `error.code`.
+// Misuse and compilation/evaluation failures in the template layer throw a
+// self-branded `TemplateError` carrying a machine-readable `code`, so callers
+// narrow safely through `isTemplateError` and branch on `error.code`.
 
 /**
  * Represents an error thrown by the template layer — a machine-readable
  * {@link TemplateErrorCode} and an optional `context` record naming the
- * offending id or placeholder name.
+ * offending id, placeholder name, source position, or feature.
  *
  * @remarks
- * Thrown for: a required placeholder staying unresolved under the `error`
- * {@link MissingPolicy} (`MISSING`), an unknown template id
- * (`NOTFOUND`), `createTemplate` handed invalid data (`INVALID`), and
- * `TemplateManagerInterface#register` handed an id already present without
- * `options.replace` (`CONFLICT`).
+ * Thrown for: an unresolved required placeholder under `'error'` (`MISSING`),
+ * an unknown registry id (`NOTFOUND`), invalid construction or AST input
+ * (`INVALID`), a duplicate registration id without `options.replace`
+ * (`CONFLICT`), malformed or unadmitted template syntax or exceeded nesting
+ * depth (`FORMAT`), a runtime operation error (`EVALUATION`), and a
+ * template-authored `raise_exception(message)` call (`RAISE`).
  */
 export class TemplateError extends Error {
 	readonly code: TemplateErrorCode
@@ -45,10 +48,10 @@ export class TemplateError extends Error {
  *
  * @example
  * ```ts
- * import { isTemplateError } from '@src/core'
+ * import { isTemplateError, TemplateError } from '@orkestrel/template'
  *
  * try {
- * 	manager.fill('missing')
+ * 	throw new TemplateError('NOTFOUND', 'Unknown template id: missing', { id: 'missing' })
  * } catch (error) {
  * 	if (isTemplateError(error) && error.code === 'NOTFOUND') return
  * }
@@ -64,7 +67,7 @@ export function isTemplateError(value: unknown): value is TemplateError {
 		const code: unknown = INTRINSICS.reflect.read(value, 'code')
 		const context: unknown = INTRINSICS.reflect.read(value, 'context')
 		return (
-			(code === 'MISSING' || code === 'NOTFOUND' || code === 'INVALID' || code === 'CONFLICT') &&
+			TEMPLATE_ERROR_CODES.some((admitted) => admitted === code) &&
 			(context === undefined || isObject(context) || isFunction(context))
 		)
 	})

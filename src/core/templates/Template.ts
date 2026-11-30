@@ -7,13 +7,16 @@ import type {
 	TemplateInterface,
 	TemplateOptions,
 	TemplatePlaceholder,
+	TemplateTreeInterface,
 	TemplateValidationResult,
 } from '../types.js'
 import { createContract, isArray, isString, schemaToParameters } from '@orkestrel/contract'
+import { compilePlainTemplate } from '../compilers.js'
 import { DEFAULT_LOCALE, DEFAULT_MISSING_POLICY, FILL_PATTERN } from '../constants.js'
 import { fillTemplate, resolveToken } from '../helpers.js'
 import { placeholderShape } from '../shapers.js'
 import { TemplateError } from '../errors.js'
+import { TemplateTree } from './TemplateTree.js'
 
 /**
  * Represents a named, versionable template — `{{name}}` tokens in `content`,
@@ -191,5 +194,22 @@ export class Template implements TemplateInterface {
 	 */
 	parameters(): Readonly<Record<string, unknown>> | undefined {
 		return schemaToParameters(this.#contract.schema)
+	}
+
+	/**
+	 * Returns an immutable compiled tree handle over this template's plain
+	 * placeholder content.
+	 *
+	 * @returns A {@link TemplateTreeInterface} parsed by `compilePlainTemplate`
+	 *
+	 * @example
+	 * ```ts
+	 * const instance = new Template({ name: 'greeting', content: 'Hi {{name}}' })
+	 * instance.tree().document.children.length // 2
+	 * ```
+	 */
+	tree(): TemplateTreeInterface {
+		const [document, spans] = compilePlainTemplate(this.content)
+		return new TemplateTree({ document, spans })
 	}
 }

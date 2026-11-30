@@ -41,6 +41,7 @@ await new GuideCommand({
 	const {
 		createTemplate,
 		createTemplateManager,
+		createTemplateTree,
 		DEFAULT_LOCALE,
 		DEFAULT_MISSING_POLICY,
 		FILL_PATTERN,
@@ -248,6 +249,7 @@ await new GuideCommand({
 			expect(greeting.fill({ name: 'Ada' })).toBe('Hi Ada')
 			expect(greeting.validate({}).missing).toEqual(['name'])
 			expect(greeting.parameters()).toBeDefined()
+			expect(greeting.tree().evaluate({ name: 'Ada' })).toBe('Hi Ada')
 		})
 
 		it('drives the registry through its contract (TemplateManagerInterface)', () => {
@@ -276,6 +278,36 @@ await new GuideCommand({
 			templates.destroy()
 
 			expect(templates.emitter.destroyed).toBe(true)
+		})
+
+		it('drives a compiled template tree through its contract (TemplateTreeInterface)', () => {
+			const tree = createTemplateTree({ source: 'Hi {{ name }}!' })
+
+			expect(tree.span(tree.document)).toEqual({ start: 0, end: 14 })
+			expect(Array.from(tree.walk())).toHaveLength(4)
+			expect(tree.find((node) => node.syntax === 'output')?.syntax).toBe('output')
+			expect(tree.filter((node) => node.syntax === 'text')).toHaveLength(2)
+			expect(tree.map((node) => node).evaluate({ name: 'Ada' })).toBe('Hi Ada!')
+			expect(tree.reduce((count) => count + 1, 0)).toBe(4)
+			expect(
+				tree.fold({
+					document: (_, children) => children.reduce((a, b) => a + b, 1),
+					text: () => 1,
+					placeholder: () => 1,
+					output: () => 1,
+					if: () => 1,
+					for: () => 1,
+					set: () => 1,
+					macro: () => 1,
+					control: () => 1,
+					comment: () => 1,
+					html: () => 1,
+					markdown: () => 1,
+				}),
+			).toBe(4)
+			expect(tree.stream()).toBeInstanceOf(ReadableStream)
+			expect(tree.evaluate({ name: 'Ada' })).toBe('Hi Ada!')
+			expect(tree.render()).toBe('Hi {{ name }}!')
 		})
 	})
 })

@@ -1,4 +1,5 @@
 import type { TemplateInterface } from '@src/core'
+import { compilePlainTemplate, createTemplateTree } from '@src/core'
 
 // ── Environment-agnostic base setup ──────────────────────────────────────────
 //
@@ -23,6 +24,10 @@ export function createPlainTemplate(): TemplateInterface {
 		},
 		parameters() {
 			return undefined
+		},
+		tree() {
+			const [document, spans] = compilePlainTemplate('Hi {{name}}')
+			return createTemplateTree({ document, spans })
 		},
 	}
 }

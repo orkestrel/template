@@ -1,5 +1,13 @@
-import type { TemplateInterface, TemplateManagerInterface } from '@src/core'
-import { createTemplate, createTemplateManager, Template, TemplateManager } from '@src/core'
+import type { TemplateInterface, TemplateManagerInterface, TemplateTreeInterface } from '@src/core'
+import {
+	compileTemplate,
+	createTemplate,
+	createTemplateManager,
+	createTemplateTree,
+	Template,
+	TemplateManager,
+	TemplateTree,
+} from '@src/core'
 import { createRecorder } from '@orkestrel/test'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
@@ -84,5 +92,27 @@ describe('createTemplateManager', () => {
 
 	it('returns a TemplateManagerInterface', () => {
 		expectTypeOf(createTemplateManager()).toEqualTypeOf<TemplateManagerInterface>()
+	})
+})
+
+describe('createTemplateTree', () => {
+	it('returns a TemplateTree instance from source', () => {
+		const tree = createTemplateTree({ source: 'Hello {{ name }}!' })
+
+		expect(tree).toBeInstanceOf(TemplateTree)
+		expect(tree.evaluate({ name: 'Ada' })).toBe('Hello Ada!')
+	})
+
+	it('returns a TemplateTree instance from an existing document', () => {
+		const document = compileTemplate('Hello {{ name }}!')
+		const tree = createTemplateTree({ document })
+
+		expect(tree).toBeInstanceOf(TemplateTree)
+		expect(tree.document).toBe(document)
+		expect(tree.evaluate({ name: 'Grace' })).toBe('Hello Grace!')
+	})
+
+	it('returns a TemplateTreeInterface', () => {
+		expectTypeOf(createTemplateTree({ source: 'Hi' })).toEqualTypeOf<TemplateTreeInterface>()
 	})
 })

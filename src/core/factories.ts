@@ -3,9 +3,12 @@ import type {
 	TemplateManagerInterface,
 	TemplateManagerOptions,
 	TemplateOptions,
+	TemplateTreeInterface,
+	TemplateTreeOptions,
 } from './types.js'
 import { Template } from './templates/Template.js'
 import { TemplateManager } from './templates/TemplateManager.js'
+import { TemplateTree } from './templates/TemplateTree.js'
 
 /**
  * Creates a working {@link TemplateInterface} from a {@link TemplateOptions}
@@ -63,4 +66,23 @@ export function createTemplate(options: TemplateOptions): TemplateInterface {
  */
 export function createTemplateManager(options?: TemplateManagerOptions): TemplateManagerInterface {
 	return new TemplateManager(options)
+}
+
+/**
+ * Creates a working {@link TemplateTreeInterface} from Jinja `source` text or
+ * an existing {@link TemplateDocument}, backed by the `TemplateTree` class.
+ *
+ * @param options - Either `{ source }` to compile or `{ document, spans? }` to adopt
+ * @returns A working {@link TemplateTreeInterface}
+ *
+ * @example
+ * ```ts
+ * import { createTemplateTree } from '@orkestrel/template'
+ *
+ * const tree = createTemplateTree({ source: 'Hi {{ name }}' })
+ * tree.evaluate({ name: 'Ada' }) // 'Hi Ada'
+ * ```
+ */
+export function createTemplateTree(options: TemplateTreeOptions): TemplateTreeInterface {
+	return new TemplateTree(options)
 }

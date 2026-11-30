@@ -1,12 +1,24 @@
 import type { TemplatePlaceholder } from '@src/core'
 import {
+	compileTemplate,
 	createTemplate,
+	evaluateTemplate,
+	evaluateTemplateParts,
 	fillTemplate,
+	filterTemplateNodes,
+	findTemplateNode,
+	foldTemplateDocument,
 	formatValue,
 	isTemplateError,
+	mapTemplateDocument,
+	renderTemplate,
 	resolveSafeField,
 	resolveToken,
+	streamTemplateNodes,
+	walkTemplateNodes,
 } from '@src/core'
+import { parseDocument } from '@orkestrel/html'
+import { parseMarkdown } from '@orkestrel/markdown'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
@@ -325,5 +337,214 @@ describe('resolveToken', () => {
 		expect(() => fillTemplate('City: {{city}}', {}, { placeholders })).toThrow(
 			'Missing required placeholder(s): city',
 		)
+	})
+})
+
+describe('formatValue and fillTemplate — tree-valued fill', () => {
+	it('renders sanitized HTMLNode and MarkdownNode values through formatValue and fillTemplate', () => {
+		const html = parseDocument('<b>Ada</b><script>alert(1)</script>')
+		const markdown = parseMarkdown('Hello **world**')
+
+		expect(formatValue(html, 'en-US')).toBe('<b>Ada</b>')
+		expect(formatValue(markdown, 'en-US')).toContain('**world**')
+		expect(fillTemplate('User: {{ badge }}', { badge: html })).toBe('User: <b>Ada</b>')
+		expect(fillTemplate('Note: {{ note }}', { note: markdown })).toContain('**world**')
+	})
+})
+
+describe('evaluateTemplate — Qwen3.5 Jinja features', () => {
+	it('evaluates namespace construction and attribute set mutations across loop iterations', () => {
+		const doc = compileTemplate(
+			'{%- set ns = namespace(count=0, last="") -%}' +
+				'{%- for item in items -%}' +
+				'{%- set ns.count = ns.count + 1 -%}' +
+				'{%- set ns.last = item -%}' +
+				'{%- endfor -%}' +
+				'{{ ns.count }}:{{ ns.last }}',
+		)
+
+		expect(evaluateTemplate(doc, { items: ['a', 'b', 'c'] })).toBe('3:c')
+	})
+
+	it('evaluates macro definitions, default parameters, and recursive calls', () => {
+		const doc = compileTemplate(
+			'{%- macro tag(name, wrap="[]") -%}{{ wrap[0] }}{{ name }}{{ wrap[1] }}{%- endmacro -%}' +
+				'{{ tag("a") }}-{{ tag("b", "<>") }}',
+		)
+
+		expect(evaluateTemplate(doc, {})).toBe('[a]-<b>')
+	})
+
+	it('evaluates all is-tests including mapping, iterable, sequence, undefined, true, and false', () => {
+		const doc = compileTemplate(
+			'{{ obj is mapping }}|{{ arr is mapping }}|' +
+				'{{ arr is iterable }}|{{ str is iterable }}|{{ num is iterable }}|' +
+				'{{ arr is sequence }}|{{ obj is sequence }}|' +
+				'{{ missing is undefined }}|{{ missing is not defined }}|' +
+				'{{ yes is true }}|{{ no is false }}|{{ num is true }}',
+		)
+
+		expect(
+			evaluateTemplate(doc, {
+				obj: { a: 1 },
+				arr: [1, 2],
+				str: 'hi',
+				num: 1,
+				yes: true,
+				no: false,
+			}),
+		).toBe('True|False|True|True|False|True|False|True|True|True|True|False')
+	})
+
+	it('evaluates tojson with minja spacing and key order plus items, safe, and string filters', () => {
+		const doc = compileTemplate(
+			'{{ data | tojson }}|{{ raw | safe }}|{{ num | string }}|' +
+				'{%- for k, v in pairs | items %}{{ k }}={{ v }};{% endfor %}',
+		)
+
+		expect(
+			evaluateTemplate(doc, {
+				data: { zeta: 1, alpha: [true, 'café <x>'] },
+				raw: '<b>ok</b>',
+				num: 42,
+				pairs: { b: 2, a: 1 },
+			}),
+		).toBe('{"zeta": 1, "alpha": [true, "café <x>"]}|<b>ok</b>|42|b=2;a=1;')
+	})
+
+	it('evaluates binary and unary minus and negative indexing on arrays and strings', () => {
+		const doc = compileTemplate(
+			'{{ 10 - 3 }}|{{ -5 }}|{{ items[-1] }}|{{ items[-2] }}|{{ word[-1] }}',
+		)
+
+		expect(evaluateTemplate(doc, { items: ['first', 'mid', 'last'], word: 'hello' })).toBe(
+			'7|-5|last|mid|o',
+		)
+	})
+
+	it('evaluates sequence and string slicing including step and reverse [::-1]', () => {
+		const doc = compileTemplate(
+			'{{ items[1:3] | tojson }}|{{ items[::-1] | tojson }}|' +
+				'{{ items[::2] | tojson }}|{{ word[1:4] }}|{{ word[::-1] }}',
+		)
+
+		expect(evaluateTemplate(doc, { items: [1, 2, 3, 4], word: 'abcde' })).toBe(
+			'[2, 3]|[4, 3, 2, 1]|[1, 3]|bcd|edcba',
+		)
+	})
+
+	it('refuses a zero slice step with EVALUATION', () => {
+		const doc = compileTemplate('{{ items[::0] }}')
+		const error = captureError(() => evaluateTemplate(doc, { items: [1, 2] }))
+
+		expect(isTemplateError(error) && error.code === 'EVALUATION').toBe(true)
+	})
+
+	it('evaluates python string methods startswith, endswith, split, rstrip, and lstrip', () => {
+		const doc = compileTemplate(
+			'{{ s.startswith("ab") }}|{{ s.endswith("cd") }}|' +
+				'{{ "a::b::c".split("::") | tojson }}|{{ "a  b\tc".split() | tojson }}|' +
+				'{{ "hello\\n\\r".rstrip("\\n\\r") }}|{{ "xxxyhi".lstrip("xy") }}',
+		)
+
+		expect(evaluateTemplate(doc, { s: 'abcd' })).toBe(
+			'True|True|["a", "b", "c"]|["a", "b", "c"]|hello|hi',
+		)
+	})
+
+	it('evaluates tuple unpacking in for loops and refuses arity mismatch', () => {
+		const doc = compileTemplate('{% for k, v in pairs %}{{ k }}:{{ v }};{% endfor %}')
+		expect(
+			evaluateTemplate(doc, {
+				pairs: [
+					['x', 1],
+					['y', 2],
+				],
+			}),
+		).toBe('x:1;y:2;')
+
+		const bad = captureError(() => evaluateTemplate(doc, { pairs: [['only-one']] }))
+		expect(isTemplateError(bad) && bad.code === 'EVALUATION').toBe(true)
+	})
+
+	it('exposes loop.previtem and loop.nextitem across iterations', () => {
+		const doc = compileTemplate(
+			'{% for x in items %}' +
+				'[{{ loop.previtem if loop.previtem is defined else "-" }}<{{ x }}>{{ loop.nextitem if loop.nextitem is defined else "-" }}]' +
+				'{% endfor %}',
+		)
+
+		expect(evaluateTemplate(doc, { items: ['a', 'b', 'c'] })).toBe('[-<a>b][a<b>c][b<c>-]')
+	})
+
+	it('throws TemplateError coded RAISE on raise_exception', () => {
+		const doc = compileTemplate('{{ raise_exception("boom") }}')
+		const error = captureError(() => evaluateTemplate(doc, {}))
+
+		expect(isTemplateError(error) && error.code === 'RAISE').toBe(true)
+		expect(isTemplateError(error) ? error.message : '').toContain('boom')
+	})
+
+	it('preserves tree-valued outputs in evaluateTemplateParts', () => {
+		const doc = compileTemplate('Hi {{ badge }}!')
+		const badge = parseDocument('<em>Ada</em>')
+		const parts = evaluateTemplateParts(doc, { badge })
+
+		expect(parts).toHaveLength(3)
+		expect(parts[0]).toBe('Hi ')
+		expect(parts[1]).toEqual(badge)
+		expect(parts[2]).toBe('!')
+	})
+})
+
+describe('AST walkers, queries, fold, rewrite, stream, and renderTemplate', () => {
+	it('walks, finds, filters, folds, rewrites, and streams TemplateDocument nodes', async () => {
+		const doc = compileTemplate('Hi {{ name }}{% if ok %}!{% endif %}')
+		const walked = [...walkTemplateNodes(doc)]
+		const found = findTemplateNode(doc, (node) => node.syntax === 'output')
+		const outputs = filterTemplateNodes(doc, (node) => node.syntax === 'output')
+		const streamed = await Array.fromAsync(streamTemplateNodes(doc))
+		const folded = foldTemplateDocument(doc, {
+			document: (_node, children) => children.join(','),
+			text: (node) => `T:${node.value}`,
+			placeholder: (node) => `P:${node.name}`,
+			output: () => 'O',
+			if: (_node, children) => `IF(${children.join(',')})`,
+			for: () => 'FOR',
+			set: () => 'SET',
+			macro: () => 'M',
+			control: () => 'CTRL',
+			comment: () => 'C',
+			html: () => 'HTML',
+			markdown: () => 'MD',
+		})
+		const [rewritten] = mapTemplateDocument(doc, (node) =>
+			node.syntax === 'text' ? { ...node, value: node.value.toUpperCase() } : node,
+		)
+
+		expect(walked[0]).toBe(doc)
+		expect(found?.syntax).toBe('output')
+		expect(outputs).toHaveLength(1)
+		expect(streamed).toEqual(doc.children)
+		expect(folded).toBe('T:Hi ,O,IF(T:!)')
+		expect(evaluateTemplate(rewritten, { name: 'Ada', ok: true })).toBe('HI Ada!')
+	})
+
+	it('round-trips a complex Jinja document cleanly through renderTemplate and compileTemplate', () => {
+		const source =
+			'{%- macro render_val(v, sep=", ") -%}{{ v | tojson }}{%- endmacro -%}' +
+			'{%- set ns = namespace(x=1) -%}' +
+			'{%- for k, v in items | items -%}' +
+			'{%- if v is sequence and not (v is mapping) -%}' +
+			'{{ k }}={{ v[::-1] | tojson }}' +
+			'{%- else -%}' +
+			'{{ render_val(v) }}' +
+			'{%- endif -%}' +
+			'{%- endfor -%}'
+		const first = compileTemplate(source)
+		const rendered = renderTemplate(first)
+		const second = compileTemplate(rendered)
+
+		expect(second).toEqual(first)
 	})
 })

@@ -1,5 +1,5 @@
 import type { TemplateInterface, TemplatePlaceholder } from '@src/core'
-import { isTemplateError, Template } from '@src/core'
+import { isTemplateError, Template, TemplateTree } from '@src/core'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
@@ -303,5 +303,27 @@ describe('Template#definition', () => {
 		expect(definition.description).toBeUndefined()
 		expect(definition.category).toBeUndefined()
 		expect(definition.tags).toBeUndefined()
+	})
+})
+
+describe('Template#tree', () => {
+	it('returns a TemplateTree handle compiled from plain placeholder content with spans', () => {
+		const instance = new Template({ name: 'greeting', content: 'Hi {{ name }}!' })
+		const tree = instance.tree()
+
+		expect(tree).toBeInstanceOf(TemplateTree)
+		expect(tree.evaluate({ name: 'Ada' })).toBe('Hi Ada!')
+		const placeholderNode = tree.find((node) => node.syntax === 'placeholder')
+		expect(placeholderNode).toBeDefined()
+		expect(placeholderNode !== undefined ? tree.span(placeholderNode) : undefined).toEqual({
+			start: 3,
+			end: 13,
+		})
+	})
+
+	it('produces structurally equal trees across repeated calls', () => {
+		const instance = new Template({ name: 'greeting', content: 'Hi {{ name }}' })
+
+		expect(instance.tree().document).toEqual(instance.tree().document)
 	})
 })

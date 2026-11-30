@@ -18,8 +18,8 @@ npm install @orkestrel/template
 
 ## Requirements
 
-- Node.js >= 22.12.0
-- Runtime dependencies `@orkestrel/contract` and `@orkestrel/emitter`
+- Node.js >= 22.18.0
+- Runtime dependencies `@orkestrel/contract`, `@orkestrel/emitter`, `@orkestrel/html`, and `@orkestrel/markdown`
 
 ## Usage
 
