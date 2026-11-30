@@ -58,15 +58,15 @@ describe('fillTemplate — token-class limit', () => {
 })
 
 describe('fillTemplate — missing policies', () => {
-	it('"empty" substitutes an empty string for an unresolved required placeholder', () => {
+	it('substitutes an empty string for an unresolved required placeholder under "empty"', () => {
 		expect(fillTemplate('Hi {{name}}', {}, { missing: 'empty' })).toBe('Hi ')
 	})
 
-	it('"literal" re-emits the original {{name}} token verbatim', () => {
+	it('re-emits the original {{name}} token verbatim under "literal"', () => {
 		expect(fillTemplate('Hi {{name}}', {}, { missing: 'literal' })).toBe('Hi {{name}}')
 	})
 
-	it('"error" throws one TemplateError coded MISSING listing every unresolved token, in first-appearance order', () => {
+	it('throws one TemplateError coded MISSING listing every unresolved token in first-appearance order under "error"', () => {
 		expect(() => fillTemplate('{{a}} and {{b}} and {{a}}', {})).toThrow(
 			'Missing required placeholder(s): a, b',
 		)
@@ -79,23 +79,23 @@ describe('fillTemplate — missing policies', () => {
 		expect(isTemplateError(error) ? error.message.includes('b') : false).toBe(true)
 	})
 
-	it('"error" is the default policy when options are omitted', () => {
+	it('defaults to the "error" policy when options are omitted', () => {
 		expect(() => fillTemplate('Hi {{name}}', {})).toThrow('Missing required placeholder(s): name')
 	})
 
-	it('an optional declared placeholder (required: false) never joins the "error" collection', () => {
+	it('never adds an optional declared placeholder (required: false) to the "error" collection', () => {
 		const placeholders: readonly TemplatePlaceholder[] = [{ name: 'nickname', required: false }]
 		expect(fillTemplate('Hi {{nickname}}', {}, { placeholders })).toBe('Hi ')
 	})
 })
 
 describe('fillTemplate — fallback precedence', () => {
-	it('a provided value wins over a declared fallback', () => {
+	it('prefers a provided value over a declared fallback', () => {
 		const placeholders: readonly TemplatePlaceholder[] = [{ name: 'city', fallback: 'Nowhere' }]
 		expect(fillTemplate('City: {{city}}', { city: 'Reno' }, { placeholders })).toBe('City: Reno')
 	})
 
-	it('a declared fallback wins over the missing policy', () => {
+	it('prefers a declared fallback over the missing policy', () => {
 		const placeholders: readonly TemplatePlaceholder[] = [
 			{ name: 'city', fallback: 'Nowhere', required: false },
 		]
@@ -104,7 +104,7 @@ describe('fillTemplate — fallback precedence', () => {
 		)
 	})
 
-	it('with no fallback, the missing policy governs', () => {
+	it('applies the missing policy when no fallback is declared', () => {
 		const placeholders: readonly TemplatePlaceholder[] = [{ name: 'city' }]
 		expect(fillTemplate('City: {{city}}', {}, { placeholders, missing: 'empty' })).toBe('City: ')
 	})
@@ -120,14 +120,14 @@ describe('fillTemplate — dotted paths and declared placeholder.path', () => {
 		)
 	})
 
-	it('a nested record wins over a flat dotted-key literal for the SAME token (pinned current behavior)', () => {
+	it('prefers a nested record over a flat dotted-key literal for the same token (pinned current behavior)', () => {
 		const values = { 'a.b': 'flat-value', a: { b: 'nested-value' } }
 		expect(fillTemplate('{{a.b}}', values, { missing: 'empty' })).toBe('nested-value')
 	})
 })
 
 describe('fillTemplate — prototype-pollution guard', () => {
-	it('an unsafe segment anywhere in the path is inert — never calls resolveField, Object.prototype stays clean', () => {
+	it('ignores an unsafe segment anywhere in the path and keeps Object.prototype clean', () => {
 		expect(fillTemplate('{{__proto__.x}}', {}, { missing: 'empty' })).toBe('')
 		expect(fillTemplate('{{constructor.prototype.y}}', {}, { missing: 'empty' })).toBe('')
 		expect(Object.getOwnPropertyDescriptor(Object.prototype, 'x')).toBeUndefined()
@@ -135,7 +135,7 @@ describe('fillTemplate — prototype-pollution guard', () => {
 		expect(Reflect.get({}, 'x')).toBeUndefined()
 	})
 
-	it('an unsafe segment in a DECLARED placeholder.path is likewise inert', () => {
+	it('ignores an unsafe segment in a declared placeholder.path', () => {
 		const placeholders: readonly TemplatePlaceholder[] = [
 			{ name: 'evil', path: ['__proto__', 'polluted'] },
 		]
@@ -145,7 +145,7 @@ describe('fillTemplate — prototype-pollution guard', () => {
 })
 
 describe('fillTemplate — escape sequences', () => {
-	it('an escaped \\{{ emits a literal {{', () => {
+	it('emits a literal {{ for an escaped \\{{', () => {
 		expect(fillTemplate('literal \\{{ brace', {}, { missing: 'empty' })).toBe('literal {{ brace')
 	})
 
@@ -165,7 +165,7 @@ describe('fillTemplate — repeated / unicode / whitespace tokens', () => {
 })
 
 describe('fillTemplate — value coercion', () => {
-	it('number formatting: grouping, -0, NaN, Infinity, and non-finite String coercion', () => {
+	it('formats finite numbers with grouping and String-coerces -0, NaN, and Infinity', () => {
 		expect(fillTemplate('{{n}}', { n: 5010 }, { missing: 'empty' })).toBe('5,010')
 		expect(fillTemplate('{{n}}', { n: -0 }, { missing: 'empty' })).toBe('-0')
 		expect(fillTemplate('{{n}}', { n: Number.NaN }, { missing: 'empty' })).toBe('NaN')
@@ -174,7 +174,7 @@ describe('fillTemplate — value coercion', () => {
 		)
 	})
 
-	it('non-string values: boolean and object String-coerce', () => {
+	it('coerces boolean and object values with String', () => {
 		expect(fillTemplate('{{b}}', { b: true }, { missing: 'empty' })).toBe('true')
 		expect(fillTemplate('{{o}}', { o: { toString: () => 'obj' } }, { missing: 'empty' })).toBe(
 			'obj',
@@ -183,17 +183,17 @@ describe('fillTemplate — value coercion', () => {
 })
 
 describe('fillTemplate — empty inputs', () => {
-	it('empty content returns empty content', () => {
+	it('returns empty content for empty input', () => {
 		expect(fillTemplate('', {})).toBe('')
 	})
 
-	it('empty values with no tokens in content is a no-op', () => {
+	it('returns content unchanged when values are empty and no tokens appear', () => {
 		expect(fillTemplate('no tokens here', {})).toBe('no tokens here')
 	})
 })
 
 describe('fillTemplate — adversarial input', () => {
-	it('a pathological run of unmatched braces completes without catastrophic backtracking', () => {
+	it('completes a pathological run of unmatched braces without catastrophic backtracking', () => {
 		const content = `${'{'.repeat(50_000)}{{name}}`
 		const start = performance.now()
 		const result = fillTemplate(content, { name: 'Ada' })
@@ -204,7 +204,7 @@ describe('fillTemplate — adversarial input', () => {
 })
 
 describe('fillTemplate — single-pass proof', () => {
-	it('a substituted value containing {{b}} is never re-scanned for substitution', () => {
+	it('never re-scans a substituted value containing {{b}} for substitution', () => {
 		expect(fillTemplate('{{a}}', { a: '{{b}}', b: 'nope' }, { missing: 'empty' })).toBe('{{b}}')
 	})
 })
@@ -240,28 +240,28 @@ describe('fillTemplate — ReDoS regression (R4)', () => {
 })
 
 describe('fillTemplate — token trimming after match (R4)', () => {
-	it('"{{ name }}" still resolves the trimmed token "name"', () => {
+	it('still resolves the trimmed token "name" for "{{ name }}"', () => {
 		expect(fillTemplate('Hi {{ name }}', { name: 'Ada' })).toBe('Hi Ada')
 	})
 })
 
 describe('fillTemplate — escape and unsafe-token pinning (M2/L4/L3/R5)', () => {
-	it('an escaped \\{{name}} renders the literal {{name}} (M2)', () => {
+	it('renders the literal {{name}} for an escaped \\{{name}} (M2)', () => {
 		expect(fillTemplate('\\{{name}}', { name: 'Ada' })).toBe('{{name}}')
 	})
 
-	it('bare {{constructor}} / {{prototype}} are unresolved and Object.prototype stays clean (L4)', () => {
+	it('leaves bare {{constructor}} and {{prototype}} unresolved and keeps Object.prototype clean (L4)', () => {
 		expect(fillTemplate('{{constructor}}', {}, { missing: 'empty' })).toBe('')
 		expect(fillTemplate('{{prototype}}', {}, { missing: 'empty' })).toBe('')
 		expect(Object.getOwnPropertyDescriptor(Object.prototype, 'constructor')?.value).toBe(Object)
 		expect(Object.getOwnPropertyDescriptor(Object.prototype, 'prototype')).toBeUndefined()
 	})
 
-	it('a whitespace-only {{   }} token is unresolved (L3)', () => {
+	it('leaves a whitespace-only {{   }} token unresolved (L3)', () => {
 		expect(fillTemplate('{{   }}', {}, { missing: 'empty' })).toBe('')
 	})
 
-	it('required: true with a declared fallback substitutes the fallback, no throw under "error" (R5)', () => {
+	it('substitutes the fallback without throwing under "error" when required is true with a declared fallback (R5)', () => {
 		const placeholders: readonly TemplatePlaceholder[] = [
 			{ name: 'name', required: true, fallback: 'Friend' },
 		]

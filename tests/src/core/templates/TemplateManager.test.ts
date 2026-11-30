@@ -26,7 +26,7 @@ describe('TemplateManager#register', () => {
 		expect(isTemplateError(error) && error.code === 'CONFLICT').toBe(true)
 	})
 
-	it('replace: true overwrites the existing entry (old instance gone)', () => {
+	it('overwrites the existing entry when replace is true', () => {
 		const manager = new TemplateManager()
 		const original = manager.register({ id: 'greeting', name: 'greeting', content: 'Hi' })
 
@@ -166,7 +166,7 @@ describe('TemplateManager#has / #count', () => {
 		expect(manager.has('b')).toBe(false)
 	})
 
-	it('count reflects the number of registered templates', () => {
+	it('reflects the number of registered templates in count', () => {
 		const manager = new TemplateManager()
 		expect(manager.count).toBe(0)
 
@@ -178,7 +178,7 @@ describe('TemplateManager#has / #count', () => {
 })
 
 describe('TemplateManager#remove', () => {
-	it('remove(id) returns true and removes a registered template', () => {
+	it('returns true and removes a registered template for a single id', () => {
 		const manager = new TemplateManager()
 		manager.register({ id: 'a', name: 'a', content: 'A' })
 
@@ -186,13 +186,13 @@ describe('TemplateManager#remove', () => {
 		expect(manager.has('a')).toBe(false)
 	})
 
-	it('remove(id) returns false for an unregistered id', () => {
+	it('returns false for an unregistered id', () => {
 		const manager = new TemplateManager()
 
 		expect(manager.remove('missing')).toBe(false)
 	})
 
-	it('remove(ids[]) removes every present id and reports false when one is missing', () => {
+	it('removes every present id and reports false when an array contains a missing id', () => {
 		const manager = new TemplateManager()
 		manager.register({ id: 'a', name: 'a', content: 'A' })
 		const recorder = createRecorder<[template: TemplateInterface]>()
@@ -203,7 +203,7 @@ describe('TemplateManager#remove', () => {
 		expect(recorder.count).toBe(1)
 	})
 
-	it('remove(ids[]) removes every listed id and returns true when all present', () => {
+	it('removes every listed id and returns true when all ids in an array are present', () => {
 		const manager = new TemplateManager()
 		manager.register({ id: 'a', name: 'a', content: 'A' })
 		manager.register({ id: 'b', name: 'b', content: 'B' })
@@ -212,7 +212,7 @@ describe('TemplateManager#remove', () => {
 		expect(manager.count).toBe(0)
 	})
 
-	it('remove() removes every registered template and returns void', () => {
+	it('removes every registered template and returns void when called with no arguments', () => {
 		const manager = new TemplateManager()
 		manager.register({ id: 'a', name: 'a', content: 'A' })
 		manager.register({ id: 'b', name: 'b', content: 'B' })
@@ -270,7 +270,7 @@ describe('TemplateManager#remove', () => {
 		expect(recorder.count).toBe(2)
 	})
 
-	it('remove(ids[]) over templates() purges the registry, emitting remove per instance', () => {
+	it('purges the registry and emits remove per instance for an array of all registered ids', () => {
 		const manager = new TemplateManager()
 		manager.register({ id: 'a', name: 'a', content: 'A' })
 		manager.register({ id: 'b', name: 'b', content: 'B' })
@@ -353,7 +353,7 @@ describe('TemplateManager — constructor seeding', () => {
 		expect(manager.count).toBe(1)
 	})
 
-	it('does NOT emit register for seeded templates, even with a recorder wired through hooks at construction', () => {
+	it('never emits register for seeded templates even with a recorder wired through hooks at construction', () => {
 		const recorder = createRecorder<[template: TemplateInterface]>()
 
 		const manager = new TemplateManager({
@@ -367,14 +367,14 @@ describe('TemplateManager — constructor seeding', () => {
 })
 
 describe('TemplateManager — fill/validate/parameters delegation', () => {
-	it('fill delegates to the stored template', () => {
+	it('delegates fill to the stored template', () => {
 		const manager = new TemplateManager()
 		manager.register({ id: 'a', name: 'a', content: 'Hi {{name}}' })
 
 		expect(manager.fill('a', { name: 'Ada' })).toBe('Hi Ada')
 	})
 
-	it('fill throws TemplateError coded NOTFOUND for an unknown id', () => {
+	it('throws TemplateError coded NOTFOUND from fill for an unknown id', () => {
 		const manager = new TemplateManager()
 
 		const error = captureError(() => manager.fill('missing'))
@@ -382,7 +382,7 @@ describe('TemplateManager — fill/validate/parameters delegation', () => {
 		expect(isTemplateError(error) && error.code === 'NOTFOUND').toBe(true)
 	})
 
-	it('validate delegates to the stored template', () => {
+	it('delegates validate to the stored template', () => {
 		const manager = new TemplateManager()
 		manager.register({
 			id: 'a',
@@ -394,7 +394,7 @@ describe('TemplateManager — fill/validate/parameters delegation', () => {
 		expect(manager.validate('a', {}).missing).toEqual(['name'])
 	})
 
-	it('validate throws TemplateError coded NOTFOUND for an unknown id', () => {
+	it('throws TemplateError coded NOTFOUND from validate for an unknown id', () => {
 		const manager = new TemplateManager()
 
 		const error = captureError(() => manager.validate('missing'))
@@ -402,7 +402,7 @@ describe('TemplateManager — fill/validate/parameters delegation', () => {
 		expect(isTemplateError(error) && error.code === 'NOTFOUND').toBe(true)
 	})
 
-	it('parameters delegates to the stored template', () => {
+	it('delegates parameters to the stored template', () => {
 		const manager = new TemplateManager()
 		manager.register({
 			id: 'a',
@@ -414,7 +414,7 @@ describe('TemplateManager — fill/validate/parameters delegation', () => {
 		expect(manager.parameters('a')).toBeDefined()
 	})
 
-	it('parameters throws TemplateError coded NOTFOUND for an unknown id', () => {
+	it('throws TemplateError coded NOTFOUND from parameters for an unknown id', () => {
 		const manager = new TemplateManager()
 
 		const error = captureError(() => manager.parameters('missing'))
@@ -422,7 +422,7 @@ describe('TemplateManager — fill/validate/parameters delegation', () => {
 		expect(isTemplateError(error) && error.code === 'NOTFOUND').toBe(true)
 	})
 
-	it('a manager-registered TemplateOptions bag inherits the manager missing default through fill', () => {
+	it('inherits the manager missing default through fill for a manager-registered TemplateOptions bag', () => {
 		const manager = new TemplateManager({ missing: 'empty' })
 		manager.register({ id: 'a', name: 'a', content: 'Hi {{name}}' })
 
@@ -441,7 +441,7 @@ describe('TemplateManager — structural passthrough (R7)', () => {
 		expect(manager.template('plain')).toBe(plain)
 	})
 
-	it('a TemplateOptions bag still instantiates with manager defaults', () => {
+	it('instantiates a TemplateOptions bag with manager defaults', () => {
 		const manager = new TemplateManager({ missing: 'empty', locale: 'de-DE' })
 
 		const instance = manager.register({ id: 'bag', name: 'bag', content: 'Hi {{name}}' })

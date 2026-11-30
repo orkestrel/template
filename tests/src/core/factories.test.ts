@@ -32,7 +32,7 @@ describe('createTemplate', () => {
 		expect(instance.fill({ name: 'Ada' })).toBe('Hi Ada')
 	})
 
-	it('createTemplate returns a TemplateInterface', () => {
+	it('returns a TemplateInterface', () => {
 		expectTypeOf(
 			createTemplate({ name: 'greeting', content: 'Hi' }),
 		).toEqualTypeOf<TemplateInterface>()
@@ -82,7 +82,7 @@ describe('createTemplateManager', () => {
 		expect(recorder.calls[0]).toEqual([instance])
 	})
 
-	it('createTemplateManager returns a TemplateManagerInterface', () => {
+	it('returns a TemplateManagerInterface', () => {
 		expectTypeOf(createTemplateManager()).toEqualTypeOf<TemplateManagerInterface>()
 	})
 })

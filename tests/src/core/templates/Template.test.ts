@@ -41,7 +41,7 @@ describe('Template — instance defaults vs per-call overrides', () => {
 		expect(instance.fill({})).toBe('Hi ')
 	})
 
-	it('a per-call missing option overrides the instance default', () => {
+	it('overrides the instance default with a per-call missing option', () => {
 		const instance = new Template({ name: 'n', content: 'Hi {{name}}', missing: 'empty' })
 
 		expect(instance.fill({}, { missing: 'literal' })).toBe('Hi {{name}}')
@@ -109,7 +109,7 @@ describe('Template#validate', () => {
 		expect(result.missing).toEqual(['name'])
 	})
 
-	it('does not report an optional (required: false) placeholder as missing', () => {
+	it('omits an optional (required: false) placeholder from missing', () => {
 		const instance = new Template({
 			name: 'greeting',
 			content: 'Hi {{nickname}}',
@@ -119,7 +119,7 @@ describe('Template#validate', () => {
 		expect(instance.validate({}).missing).toEqual([])
 	})
 
-	it('does not report a required placeholder with a declared fallback as missing', () => {
+	it('omits a required placeholder with a declared fallback from missing', () => {
 		const instance = new Template({
 			name: 'greeting',
 			content: 'Hi {{name}}',
@@ -140,7 +140,7 @@ describe('Template#validate', () => {
 		expect(result.extra).toEqual(['unused'])
 	})
 
-	it('valid is true exactly when missing is empty (extras are informational)', () => {
+	it('reports valid true exactly when missing is empty while extras are informational', () => {
 		const instance = new Template({
 			name: 'greeting',
 			content: 'Hi {{name}}',
@@ -178,7 +178,7 @@ describe('Template#validate', () => {
 })
 
 describe('Template#validate — validate/fill agreement (R1)', () => {
-	it('a declared dotted name (path defaults from name split on .) resolves in both fill and validate', () => {
+	it('resolves a declared dotted name (path defaults from name split on .) in both fill and validate', () => {
 		const instance = new Template({
 			name: 'greeting',
 			content: 'Hi {{user.name}}',
@@ -189,7 +189,7 @@ describe('Template#validate — validate/fill agreement (R1)', () => {
 		expect(instance.validate({ user: { name: 'Ada' } }).missing).toEqual([])
 	})
 
-	it('an undeclared token in content is reported missing against empty values', () => {
+	it('reports an undeclared token in content as missing against empty values', () => {
 		const instance = new Template({ name: 'n', content: '{{x}}' })
 
 		const result = instance.validate({})
@@ -197,7 +197,7 @@ describe('Template#validate — validate/fill agreement (R1)', () => {
 		expect(result.valid).toBe(false)
 	})
 
-	it('a declared-but-unused placeholder (not present in content) is never reported missing', () => {
+	it('never reports a declared-but-unused placeholder (not present in content) as missing', () => {
 		const instance = new Template({
 			name: 'n',
 			content: 'Hi there',
