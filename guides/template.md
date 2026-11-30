@@ -520,7 +520,7 @@ parseTemplate('{% if unclosed') // undefined
 ### Shapers
 
 The `@orkestrel/contract` shape values and safe cross-package AST projections
-into `@orkestrel/html` and `@orkestrel/markdown` — above the helper leaves,
+into `@orkestrel/html` and `@orkestrel/markdown` — layered over the helper leaves,
 consuming them and never consumed by them.
 
 | Name                   | Kind     | Signature                                                                                                                  | Summary                                                                                                                                                                   |
@@ -749,8 +749,9 @@ tree.render() // 'Hi {{ name }}!'
   `placeholderShape`, `sanitizeTemplateHTML`, `templateToHTML` XSS refusal, and
   `templateToMarkdown` projections.
 - [`tests/src/core/integration.test.ts`](../tests/src/core/integration.test.ts) —
-  full Qwen3.5 chat-template rendering, canonical round-trip, and safe
-  HTML/Markdown pipelines.
+  full Qwen3.5 chat-template rendering, canonical round-trip, safe
+  HTML/Markdown pipelines, and decision-matrix proofs for `TemplateManager`
+  lifecycle and `Template#fill` placeholder policy.
 
 ## See also
 

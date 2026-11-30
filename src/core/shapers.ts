@@ -22,7 +22,7 @@ import { TemplateError } from './errors.js'
 import { evaluateTemplateParts } from './helpers.js'
 import { isTemplateDocument } from './validators.js'
 
-// The templates shape and projection inventory — sits above `helpers.ts` and
+// The templates shape and projection inventory — layers over `helpers.ts` and
 // `validators.ts`, so constructing `@orkestrel/html`'s `HTML` sanitizer here
 // keeps the leaf pair strictly class-free.
 

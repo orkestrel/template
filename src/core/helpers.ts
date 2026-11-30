@@ -1970,7 +1970,7 @@ export function findTemplateName(frames: TemplateScope, name: string): TemplateR
  * @param frames - The scope stack, outermost first
  * @param name - The variable name to bind
  * @param value - The runtime value to bind
- * @returns A new scope stack carrying the updated innermost frame
+ * @returns A fresh scope stack carrying the updated innermost frame
  *
  * @example
  * ```ts

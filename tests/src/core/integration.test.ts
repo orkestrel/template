@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import {
 	compileTemplate,
 	createTemplateTree,
@@ -9,8 +10,40 @@ import {
 } from '@src/core'
 import { parseDocument, renderHTML } from '@orkestrel/html'
 import { parseMarkdown, renderMarkdown } from '@orkestrel/markdown'
-import { captureError } from '@orkestrel/test'
+import {
+	captureError,
+	collectMatrixOwed,
+	filterMatrixDistinct,
+	scanMatrix,
+	scanMatrixCases,
+	scanMatrixConflicts,
+	scanMatrixIdle,
+	scanMatrixSilent,
+	scanMatrixSpoken,
+	scanMatrixTransitions,
+	scanMatrixUnlisted,
+} from '@orkestrel/test'
+import { readMatrix } from '@orkestrel/test/server'
 import { describe, expect, it } from 'vitest'
+import {
+	cloneMatrixWithConflictingRow,
+	cloneMatrixWithDroppedRow,
+	cloneMatrixWithSpokenWhy,
+	cloneMatrixWithTransitionTarget,
+	collectManagerTransitionCases,
+	collectTemplateFillCases,
+	collectTemplateMatrixCases,
+	TEMPLATE_FILL_DECLARED,
+	TEMPLATE_FILL_FALLBACKS,
+	TEMPLATE_FILL_REQUIRED,
+	TEMPLATE_FILL_VALUES,
+	TEMPLATE_MANAGER_EVENTS,
+	TEMPLATE_MANAGER_GUARDS,
+	TEMPLATE_MANAGER_STATES,
+	TEMPLATE_MISSING_POLICIES,
+	TEMPLATE_SPOKEN_RULES,
+	TEMPLATE_SURFACES,
+} from '../../setupServer.js'
 
 // End-to-end integration proofs for chat templates (Qwen3.5-style + SmolLM2-style),
 // canonical AST round-trips, and safe cross-package HTML/Markdown projections.
@@ -187,5 +220,216 @@ describe('integration — HTML and Markdown safe pipeline', () => {
 		expect(html).not.toContain('<script')
 		expect(markdown).toContain('verified')
 		expect(markdown).not.toContain('evil()')
+	})
+})
+
+const MATRIX_DIRECTORY = fileURLToPath(new URL('../../fixtures/matrices', import.meta.url))
+const TEMPLATE_MATRIX = readMatrix(MATRIX_DIRECTORY, 'template')
+const MANAGER_GUARDS = [
+	{ surface: 'manager', guard: 'targetAbsent' },
+	{ surface: 'manager', guard: 'targetPresent' },
+]
+
+describe('integration — template decision matrix', () => {
+	it('passes structural and static conflict scans across ruled and today views', () => {
+		expect(TEMPLATE_MATRIX.rows).toHaveLength(42)
+		expect(TEMPLATE_MATRIX.findings).toEqual([])
+		expect(scanMatrix(TEMPLATE_MATRIX)).toEqual([])
+		expect(scanMatrixConflicts(TEMPLATE_MATRIX.rows, 'ruled')).toEqual([])
+		expect(scanMatrixConflicts(TEMPLATE_MATRIX.rows, 'today')).toEqual([])
+		expect(collectMatrixOwed([TEMPLATE_MATRIX])).toEqual([])
+	})
+
+	it('proves manager state-event completeness, determinism, reachability, and zero sinks', () => {
+		expect(
+			scanMatrixTransitions(TEMPLATE_MATRIX, {
+				states: TEMPLATE_MANAGER_STATES,
+				events: TEMPLATE_MANAGER_EVENTS,
+				initial: ['absent'],
+				terminal: ['destroyed'],
+				guards: MANAGER_GUARDS,
+				time: 'ruled',
+			}),
+		).toEqual([])
+		expect(
+			scanMatrixTransitions(TEMPLATE_MATRIX, {
+				states: TEMPLATE_MANAGER_STATES,
+				events: TEMPLATE_MANAGER_EVENTS,
+				initial: ['absent'],
+				terminal: ['destroyed'],
+				guards: MANAGER_GUARDS,
+				time: 'today',
+			}),
+		).toEqual([])
+	})
+
+	it('covers every real state, event, guard, and fill policy catalog value', () => {
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'surface', TEMPLATE_SURFACES)).toEqual([])
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'from', TEMPLATE_MANAGER_STATES)).toEqual([])
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'event', TEMPLATE_MANAGER_EVENTS)).toEqual([])
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'guard', TEMPLATE_MANAGER_GUARDS)).toEqual([])
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'declared', TEMPLATE_FILL_DECLARED)).toEqual([])
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'required', TEMPLATE_FILL_REQUIRED)).toEqual([])
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'fallback', TEMPLATE_FILL_FALLBACKS)).toEqual([])
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'value', TEMPLATE_FILL_VALUES)).toEqual([])
+		expect(scanMatrixUnlisted(TEMPLATE_MATRIX, 'missing', TEMPLATE_MISSING_POLICIES)).toEqual([])
+	})
+
+	it('matches real TemplateManager and Template#fill executions with zero silent or idle rows', () => {
+		const managerCases = filterMatrixDistinct(collectManagerTransitionCases())
+		const fillCases = filterMatrixDistinct(collectTemplateFillCases())
+		const cases = collectTemplateMatrixCases()
+		const subjects = cases.map((entry) => entry.subject)
+
+		expect(scanMatrixCases(TEMPLATE_MATRIX, cases, 'today')).toEqual([])
+		expect(scanMatrixCases(TEMPLATE_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(TEMPLATE_MATRIX, subjects, 'outcome', 'today')).toEqual([])
+		expect(
+			scanMatrixSilent(
+				TEMPLATE_MATRIX,
+				managerCases.map((entry) => entry.subject),
+				'to',
+				'today',
+			),
+		).toEqual([])
+		expect(
+			scanMatrixSilent(
+				TEMPLATE_MATRIX,
+				managerCases.map((entry) => entry.subject),
+				'emits',
+				'today',
+			),
+		).toEqual([])
+		expect(
+			scanMatrixSilent(
+				TEMPLATE_MATRIX,
+				fillCases.map((entry) => entry.subject),
+				'outcome',
+				'today',
+			),
+		).toEqual([])
+		expect(scanMatrixIdle(TEMPLATE_MATRIX, subjects, 'today')).toEqual([])
+		expect(scanMatrixIdle(TEMPLATE_MATRIX, subjects, 'ruled')).toEqual([])
+	})
+
+	it('grounds every prose rationale concept in its checked condition columns', () => {
+		expect(scanMatrixSpoken(TEMPLATE_MATRIX, TEMPLATE_SPOKEN_RULES)).toEqual([])
+	})
+})
+
+describe('integration — matrix planted-fault negative controls', () => {
+	it('catches a dropped transition row through transition and case scanners', () => {
+		const mutated = cloneMatrixWithDroppedRow(TEMPLATE_MATRIX, 'template-1')
+		const transitionFindings = scanMatrixTransitions(mutated, {
+			states: TEMPLATE_MANAGER_STATES,
+			events: TEMPLATE_MANAGER_EVENTS,
+			initial: ['absent'],
+			terminal: ['destroyed'],
+			guards: MANAGER_GUARDS,
+			time: 'ruled',
+		})
+		const caseFindings = scanMatrixCases(mutated, collectTemplateMatrixCases(), 'today')
+
+		expect(transitionFindings.some((finding) => finding.id === 'absent/register')).toBe(true)
+		expect(caseFindings.some((finding) => finding.rule === 'outcome')).toBe(true)
+	})
+
+	it('catches a planted conflicting outcome through scanMatrix', () => {
+		const mutated = cloneMatrixWithConflictingRow(
+			TEMPLATE_MATRIX,
+			'template-1',
+			'template-999',
+			'outcome',
+			'CONFLICT',
+		)
+		const findings = scanMatrix(mutated)
+
+		expect(findings.some((finding) => finding.rule === 'conflict')).toBe(true)
+	})
+
+	it('catches an unlisted catalog value through scanMatrixUnlisted', () => {
+		const findings = scanMatrixUnlisted(TEMPLATE_MATRIX, 'missing', [
+			...TEMPLATE_MISSING_POLICIES,
+			'throw',
+		])
+
+		expect(findings.map((finding) => finding.id)).toEqual(['throw'])
+	})
+
+	it('catches an unreachable state through scanMatrixTransitions', () => {
+		const findings = scanMatrixTransitions(TEMPLATE_MATRIX, {
+			states: [...TEMPLATE_MANAGER_STATES, 'orphaned'],
+			events: TEMPLATE_MANAGER_EVENTS,
+			initial: ['absent'],
+			terminal: ['destroyed'],
+			guards: MANAGER_GUARDS,
+			time: 'ruled',
+		})
+
+		expect(
+			findings.some(
+				(finding) =>
+					finding.id === 'orphaned' && finding.detail === 'state is unreachable from initial',
+			),
+		).toBe(true)
+	})
+
+	it('catches a terminal-state exit through scanMatrixTransitions', () => {
+		const mutated = cloneMatrixWithTransitionTarget(TEMPLATE_MATRIX, 'template-19', 'registered')
+		const findings = scanMatrixTransitions(mutated, {
+			states: TEMPLATE_MANAGER_STATES,
+			events: TEMPLATE_MANAGER_EVENTS,
+			initial: ['absent'],
+			terminal: ['destroyed'],
+			guards: MANAGER_GUARDS,
+			time: 'ruled',
+		})
+
+		expect(
+			findings.some(
+				(finding) =>
+					finding.id === 'destroyed/register' &&
+					finding.detail.includes('terminal state transitions to registered'),
+			),
+		).toBe(true)
+	})
+
+	it('catches a non-terminal deadlock sink through scanMatrixTransitions', () => {
+		const withoutRemove = cloneMatrixWithTransitionTarget(
+			TEMPLATE_MATRIX,
+			'template-12',
+			'registered',
+		)
+		const withoutClear = cloneMatrixWithTransitionTarget(withoutRemove, 'template-13', 'registered')
+		const trapped = cloneMatrixWithTransitionTarget(withoutClear, 'template-14', 'registered')
+		const findings = scanMatrixTransitions(trapped, {
+			states: TEMPLATE_MANAGER_STATES,
+			events: TEMPLATE_MANAGER_EVENTS,
+			initial: ['absent'],
+			terminal: ['destroyed'],
+			guards: MANAGER_GUARDS,
+			time: 'ruled',
+		})
+
+		expect(
+			findings.some(
+				(finding) =>
+					finding.id === 'registered' &&
+					finding.detail === 'reachable non-terminal state has no outgoing exit',
+			),
+		).toBe(true)
+	})
+
+	it('catches an ungrounded prose concept through scanMatrixSpoken', () => {
+		const mutated = cloneMatrixWithSpokenWhy(
+			TEMPLATE_MATRIX,
+			'template-36',
+			'Substitutes value when fallback is present.',
+		)
+		const findings = scanMatrixSpoken(mutated, TEMPLATE_SPOKEN_RULES)
+
+		expect(
+			findings.some((finding) => finding.id === 'template-36' && finding.rule === 'condition'),
+		).toBe(true)
 	})
 })
