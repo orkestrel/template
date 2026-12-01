@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/template",
-	"version": "0.0.18",
+	"version": "0.0.19",
 	"description": "Stateful template registry, single-pass placeholder filler, and Jinja TemplateTree compiler, evaluator, renderer, and HTML/Markdown projector. Part of the @orkestrel line.",
 	"keywords": [
 		"template",
