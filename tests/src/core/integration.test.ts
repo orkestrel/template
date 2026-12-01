@@ -22,9 +22,13 @@ import {
 	walkMarkdownNodes,
 } from '@orkestrel/markdown'
 import {
+	appendMatrixConflict,
 	captureError,
 	collectMatrixOwed,
+	dropMatrixRow,
 	filterMatrixDistinct,
+	replaceMatrixOutcome,
+	replaceMatrixWhy,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixConflicts,
@@ -38,10 +42,6 @@ import { readMatrix } from '@orkestrel/test/server'
 import { describe, expect, it } from 'vitest'
 import {
 	cloneMatrixCaseWithObserved,
-	cloneMatrixWithConflictingRow,
-	cloneMatrixWithDroppedRow,
-	cloneMatrixWithSpokenWhy,
-	cloneMatrixWithTransitionTarget,
 	collectManagerTransitionCases,
 	collectTemplateFillCases,
 	collectTemplateMatrixCases,
@@ -653,7 +653,7 @@ describe('integration — template decision matrix', () => {
 
 describe('integration — matrix planted-fault negative controls', () => {
 	it('catches a dropped transition row through transition and case scanners', () => {
-		const mutated = cloneMatrixWithDroppedRow(TEMPLATE_MATRIX, 'template-1')
+		const mutated = dropMatrixRow(TEMPLATE_MATRIX, 'template-1')
 		const transitionFindings = scanMatrixTransitions(mutated, {
 			states: TEMPLATE_MANAGER_STATES,
 			events: TEMPLATE_MANAGER_EVENTS,
@@ -669,12 +669,12 @@ describe('integration — matrix planted-fault negative controls', () => {
 	})
 
 	it('catches a planted conflicting outcome through scanMatrix', () => {
-		const mutated = cloneMatrixWithConflictingRow(
+		const mutated = appendMatrixConflict(
 			TEMPLATE_MATRIX,
 			'template-1',
-			'template-999',
 			'outcome',
 			'CONFLICT',
+			'template-999',
 		)
 		const findings = scanMatrix(mutated)
 
@@ -709,7 +709,7 @@ describe('integration — matrix planted-fault negative controls', () => {
 	})
 
 	it('catches a terminal-state exit through scanMatrixTransitions', () => {
-		const mutated = cloneMatrixWithTransitionTarget(TEMPLATE_MATRIX, 'template-47', 'registered')
+		const mutated = replaceMatrixOutcome(TEMPLATE_MATRIX, 'template-47', 'to', 'registered')
 		const findings = scanMatrixTransitions(mutated, {
 			states: TEMPLATE_MANAGER_STATES,
 			events: TEMPLATE_MANAGER_EVENTS,
@@ -729,32 +729,27 @@ describe('integration — matrix planted-fault negative controls', () => {
 	})
 
 	it('catches a non-terminal deadlock sink through scanMatrixTransitions', () => {
-		const withoutRemove = cloneMatrixWithTransitionTarget(
-			TEMPLATE_MATRIX,
-			'template-33',
-			'registered',
-		)
-		const withoutRemoveAll = cloneMatrixWithTransitionTarget(
-			withoutRemove,
-			'template-34',
-			'registered',
-		)
-		const withoutBatchHit = cloneMatrixWithTransitionTarget(
+		const withoutRemove = replaceMatrixOutcome(TEMPLATE_MATRIX, 'template-33', 'to', 'registered')
+		const withoutRemoveAll = replaceMatrixOutcome(withoutRemove, 'template-34', 'to', 'registered')
+		const withoutBatchHit = replaceMatrixOutcome(
 			withoutRemoveAll,
 			'template-35',
+			'to',
 			'registered',
 		)
-		const withoutBatchPartial = cloneMatrixWithTransitionTarget(
+		const withoutBatchPartial = replaceMatrixOutcome(
 			withoutBatchHit,
 			'template-36',
+			'to',
 			'registered',
 		)
-		const withoutClear = cloneMatrixWithTransitionTarget(
+		const withoutClear = replaceMatrixOutcome(
 			withoutBatchPartial,
 			'template-37',
+			'to',
 			'registered',
 		)
-		const trapped = cloneMatrixWithTransitionTarget(withoutClear, 'template-38', 'registered')
+		const trapped = replaceMatrixOutcome(withoutClear, 'template-38', 'to', 'registered')
 		const findings = scanMatrixTransitions(trapped, {
 			states: TEMPLATE_MANAGER_STATES,
 			events: TEMPLATE_MANAGER_EVENTS,
@@ -774,7 +769,7 @@ describe('integration — matrix planted-fault negative controls', () => {
 	})
 
 	it('catches an ungrounded prose concept through scanMatrixSpoken', () => {
-		const mutated = cloneMatrixWithSpokenWhy(
+		const mutated = replaceMatrixWhy(
 			TEMPLATE_MATRIX,
 			'template-89',
 			'Substitutes value when fallback is present.',

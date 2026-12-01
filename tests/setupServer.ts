@@ -1,4 +1,4 @@
-import type { Matrix, MatrixCase, MatrixValue } from '@orkestrel/test'
+import type { MatrixCase, MatrixValue } from '@orkestrel/test'
 import type {
 	MissingPolicy,
 	TemplateFillValues,
@@ -6,10 +6,10 @@ import type {
 	TemplatePlaceholder,
 } from '@src/core'
 import { isTemplateError, Template, TemplateManager } from '@src/core'
-import { captureError, createRecorders, filterMatrixDistinct, requireValue } from '@orkestrel/test'
+import { captureError, createRecorders, filterMatrixDistinct } from '@orkestrel/test'
 
 // Server-side matrix verification infrastructure — shared catalogs, real-instance
-// transition/fill drivers, and immutable negative-control matrix cloners.
+// transition/fill drivers, and observed-case negative-control cloner.
 
 /** Resolves the workspace directory holding Markdown decision matrices. */
 export const TEMPLATE_MATRIX_DIRECTORY = new URL('./fixtures/matrices', import.meta.url)
@@ -371,54 +371,6 @@ export function collectTemplateMatrixCases(): readonly MatrixCase[] {
 	return filterMatrixDistinct([...collectManagerTransitionCases(), ...collectTemplateFillCases()])
 }
 
-/** Clones a matrix with the named row removed for negative-control testing. */
-export function cloneMatrixWithDroppedRow(matrix: Matrix, id: string): Matrix {
-	return {
-		...matrix,
-		rows: matrix.rows.filter((row) => row.id !== id),
-	}
-}
-
-/** Clones a matrix with a duplicated row carrying a conflicting outcome value. */
-export function cloneMatrixWithConflictingRow(
-	matrix: Matrix,
-	sourceId: string,
-	duplicateId: string,
-	key: string,
-	value: MatrixValue,
-): Matrix {
-	const source = requireValue(
-		matrix.rows.find((row) => row.id === sourceId),
-		`Missing matrix row: ${sourceId}`,
-	)
-	const conflicting = {
-		...source,
-		id: duplicateId,
-		outcomes: source.outcomes.map((outcome) => (outcome.key === key ? { key, value } : outcome)),
-	}
-	return {
-		...matrix,
-		rows: [...matrix.rows, conflicting],
-	}
-}
-
-/** Clones a matrix with one row's `to` transition target rewritten. */
-export function cloneMatrixWithTransitionTarget(matrix: Matrix, id: string, to: string): Matrix {
-	return {
-		...matrix,
-		rows: matrix.rows.map((row) =>
-			row.id === id
-				? {
-						...row,
-						outcomes: row.outcomes.map((outcome) =>
-							outcome.key === 'to' ? { key: 'to', value: to } : outcome,
-						),
-					}
-				: row,
-		),
-	}
-}
-
 /** Clones a `MatrixCase` with one observed outcome value overwritten for negative-control testing. */
 export function cloneMatrixCaseWithObserved(
 	entry: MatrixCase,
@@ -428,13 +380,5 @@ export function cloneMatrixCaseWithObserved(
 	return {
 		...entry,
 		observed: { ...entry.observed, [key]: value },
-	}
-}
-
-/** Clones a matrix with one row's `why` rationale rewritten. */
-export function cloneMatrixWithSpokenWhy(matrix: Matrix, id: string, why: string): Matrix {
-	return {
-		...matrix,
-		rows: matrix.rows.map((row) => (row.id === id ? { ...row, why } : row)),
 	}
 }
