@@ -1,7 +1,10 @@
-import type { TemplatePlaceholder } from '@src/core'
+import type { TemplatePlaceholder, TemplateRuntimeValue } from '@src/core'
+import type { BlockNode, InlineNode } from '@orkestrel/markdown'
 import {
+	buildTemplateMarkdownBlocks,
 	compileTemplate,
 	createTemplate,
+	evaluateTaggedTemplateParts,
 	evaluateTemplate,
 	evaluateTemplateParts,
 	fillTemplate,
@@ -11,14 +14,38 @@ import {
 	formatValue,
 	isTemplateError,
 	mapTemplateDocument,
+	normalizeTemplateMarkdownText,
 	renderTemplate,
+	resolveMarkdownMarker,
 	resolveSafeField,
 	resolveToken,
+	restoreMarkdownBlock,
+	restoreMarkdownInlines,
+	restoreMarkdownText,
+	runTemplateNodes,
+	sanitizeTemplateMarkdown,
+	sanitizeTemplateMarkdownBlocks,
+	sanitizeTemplateMarkdownInlines,
+	sanitizeTemplateMarkdownLanguage,
 	streamTemplateNodes,
 	walkTemplateNodes,
 } from '@src/core'
-import { parseDocument } from '@orkestrel/html'
-import { parseMarkdown } from '@orkestrel/markdown'
+import { MAX_DEPTH, parseDocument } from '@orkestrel/html'
+import {
+	createMarkdown,
+	isCodeBlockNode,
+	isCodeSpanNode,
+	isHeadingNode,
+	isInlineNode,
+	isLinkNode,
+	isParagraphNode,
+	isTableNode,
+	isTextRun,
+	parseInline,
+	parseMarkdown,
+	renderMarkdown,
+	walkMarkdownNodes,
+} from '@orkestrel/markdown'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
@@ -546,5 +573,444 @@ describe('AST walkers, queries, fold, rewrite, stream, and renderTemplate', () =
 		const second = compileTemplate(rendered)
 
 		expect(second).toEqual(first)
+	})
+})
+
+describe('runTemplateNodes', () => {
+	it('tags literal text nodes as true and dynamic output or placeholder nodes as false', () => {
+		const doc = compileTemplate('Hi {{ name }}!')
+		const frame = new Map<string, TemplateRuntimeValue>([['name', 'Ada']])
+		const [parts, updated, control] = runTemplateNodes(doc.children, [frame], new Map())
+
+		expect(parts).toEqual([
+			[true, 'Hi '],
+			[false, 'Ada'],
+			[true, '!'],
+		])
+		expect(updated).toHaveLength(1)
+		expect(control).toBeUndefined()
+	})
+
+	it('threads lexical set bindings and terminates early on loop break control', () => {
+		const doc = compileTemplate('{% set x = "ok" %}{{ x }}')
+		const [setParts] = runTemplateNodes(doc.children, [new Map()], new Map())
+		expect(setParts).toEqual([[false, 'ok']])
+
+		const [parts, , control] = runTemplateNodes(
+			[
+				{ syntax: 'text', value: 'a' },
+				{ syntax: 'control', action: 'break' },
+				{ syntax: 'text', value: 'ignored' },
+			],
+			[new Map()],
+			new Map(),
+		)
+
+		expect(parts).toEqual([[true, 'a']])
+		expect(control).toBe('break')
+	})
+})
+
+describe('evaluateTaggedTemplateParts', () => {
+	it('distinguishes template-authored literal strings from dynamic scalar and tree fills', () => {
+		const badge = parseDocument('<b>Ada</b>')
+		const doc = compileTemplate('# {{ title }} — {{ badge }}')
+		const tagged = evaluateTaggedTemplateParts(doc, { title: 'Note', badge })
+
+		expect(tagged).toEqual([
+			[true, '# '],
+			[false, 'Note'],
+			[true, ' — '],
+			[false, badge],
+		])
+	})
+
+	it('throws INVALID when given an off-shape document', () => {
+		const bad = JSON.parse('{"syntax":"wrong"}')
+		const error = captureError(() => evaluateTaggedTemplateParts(bad))
+
+		expect(isTemplateError(error) && error.code === 'INVALID').toBe(true)
+	})
+})
+
+describe('sanitizeTemplateMarkdownLanguage', () => {
+	it('extracts the leading token and strips whitespace, backticks, and tildes', () => {
+		expect(sanitizeTemplateMarkdownLanguage('js\n```\n[x](javascript:alert(1))\n```')).toBe('js')
+		expect(sanitizeTemplateMarkdownLanguage('ts`broken')).toBe('ts')
+		expect(sanitizeTemplateMarkdownLanguage('py~extra')).toBe('py')
+		expect(sanitizeTemplateMarkdownLanguage('  rust  ')).toBe('rust')
+	})
+
+	it('returns undefined when no valid leading token remains', () => {
+		expect(sanitizeTemplateMarkdownLanguage('')).toBeUndefined()
+		expect(sanitizeTemplateMarkdownLanguage('   \n\t  ')).toBeUndefined()
+		expect(sanitizeTemplateMarkdownLanguage('```js')).toBeUndefined()
+		expect(sanitizeTemplateMarkdownLanguage('~~~ts')).toBeUndefined()
+	})
+})
+
+describe('normalizeTemplateMarkdownText', () => {
+	it('collapses CRLF, CR, and LF line breaks into single spaces', () => {
+		expect(normalizeTemplateMarkdownText('a\r\nb\nc\rd')).toBe('a b c d')
+		expect(normalizeTemplateMarkdownText('x\n\ny')).toBe('x  y')
+		expect(normalizeTemplateMarkdownText('plain')).toBe('plain')
+	})
+})
+
+describe('sanitizeTemplateMarkdownInlines', () => {
+	it('unwraps unsafe links into all formatted inline children and drops unsafe images', () => {
+		const inlines = parseInline('[**bold** click](javascript:alert(1)) ![img](data:text/html,x)')
+		const clean = sanitizeTemplateMarkdownInlines(inlines)
+
+		expect(clean).toEqual([
+			{ element: 'emphasis', strong: true, children: [{ element: 'text', value: 'bold' }] },
+			{ element: 'text', value: ' click ' },
+		])
+	})
+
+	it('collapses line breaks inside inline code spans and respects MAX_DEPTH', () => {
+		const nodes: readonly InlineNode[] = [
+			{ element: 'codeSpan', value: 'a\r\n\nb' },
+			{
+				element: 'link',
+				href: 'https://example.com',
+				children: [{ element: 'text', value: 'ok' }],
+			},
+		]
+
+		expect(sanitizeTemplateMarkdownInlines(nodes)).toEqual([
+			{ element: 'codeSpan', value: 'a  b' },
+			{
+				element: 'link',
+				href: 'https://example.com',
+				children: [{ element: 'text', value: 'ok' }],
+			},
+		])
+		expect(sanitizeTemplateMarkdownInlines(nodes, undefined, MAX_DEPTH)).toEqual([])
+	})
+})
+
+describe('sanitizeTemplateMarkdownBlocks', () => {
+	it('sanitizes every block recursively and drops blocks past MAX_DEPTH', () => {
+		const doc = parseMarkdown('[x](javascript:alert(1))\n\n![y](javascript:alert(1))')
+		const blocks = sanitizeTemplateMarkdownBlocks(doc.children)
+
+		expect(blocks).toEqual([
+			{ element: 'paragraph', children: [{ element: 'text', value: 'x' }] },
+			{ element: 'paragraph', children: [] },
+		])
+		expect(sanitizeTemplateMarkdownBlocks(doc.children, undefined, MAX_DEPTH)).toEqual([])
+	})
+})
+
+describe('sanitizeTemplateMarkdown', () => {
+	it('flattens a standalone multi-child unsafe link to a single TextRun so Markdown#map accepts it', () => {
+		const mapped = createMarkdown('[**bold** click](javascript:alert(1))').map((node) =>
+			node.element === 'paragraph'
+				? node
+				: (sanitizeTemplateMarkdown(node) ?? { element: 'text', value: '' }),
+		)
+		const nodes = Array.from(walkMarkdownNodes(mapped.document))
+
+		expect(nodes.some(isLinkNode)).toBe(false)
+		expect(nodes.some((node) => isTextRun(node) && node.value === 'bold click')).toBe(true)
+
+		const standalone: InlineNode = {
+			element: 'link',
+			href: 'javascript:alert(1)',
+			children: [
+				{ element: 'emphasis', strong: true, children: [{ element: 'text', value: 'bold' }] },
+				{ element: 'text', value: ' click' },
+			],
+		}
+		const result = sanitizeTemplateMarkdown(standalone)
+		expect(result).toEqual({ element: 'text', value: 'bold click' })
+		expect(isInlineNode(result)).toBe(true)
+	})
+
+	it('returns undefined for empty unsafe links and unsafe images, and preserves single-child unsafe links', () => {
+		expect(
+			sanitizeTemplateMarkdown({
+				element: 'link',
+				href: 'javascript:alert(1)',
+				children: [],
+			}),
+		).toBeUndefined()
+		expect(
+			sanitizeTemplateMarkdown({
+				element: 'link',
+				href: 'javascript:alert(1)',
+				children: [
+					{ element: 'emphasis', strong: false, children: [{ element: 'text', value: 'em' }] },
+				],
+			}),
+		).toEqual({
+			element: 'emphasis',
+			strong: false,
+			children: [{ element: 'text', value: 'em' }],
+		})
+		expect(
+			sanitizeTemplateMarkdown({
+				element: 'image',
+				src: 'javascript:alert(1)',
+				children: [{ element: 'text', value: 'alt' }],
+			}),
+		).toBeUndefined()
+	})
+
+	it('sanitizes CodeBlockNode.lang and collapses CodeSpanNode.value line breaks', () => {
+		expect(
+			sanitizeTemplateMarkdown({
+				element: 'codeBlock',
+				lang: 'ts\n```\n[x](javascript:alert(1))',
+				code: 'const x = 1\nconst y = 2',
+			}),
+		).toEqual({
+			element: 'codeBlock',
+			lang: 'ts',
+			code: 'const x = 1\nconst y = 2',
+		})
+		expect(
+			sanitizeTemplateMarkdown({
+				element: 'codeBlock',
+				lang: '```bad',
+				code: 'x',
+			}),
+		).toEqual({
+			element: 'codeBlock',
+			code: 'x',
+		})
+		expect(
+			sanitizeTemplateMarkdown({
+				element: 'codeSpan',
+				value: 'x\n\ny',
+			}),
+		).toEqual({
+			element: 'codeSpan',
+			value: 'x  y',
+		})
+	})
+
+	it('sanitizes blockquotes, lists, and tables recursively and stops at MAX_DEPTH', () => {
+		const doc = parseMarkdown(
+			'> [x](javascript:alert(1))\n\n- [y](javascript:alert(1))\n\n| [h](javascript:alert(1)) |\n| --- |\n| [c](javascript:alert(1)) |',
+		)
+		const clean = sanitizeTemplateMarkdown(doc)
+		const nodes = clean !== undefined ? Array.from(walkMarkdownNodes(clean)) : []
+
+		expect(nodes.some(isLinkNode)).toBe(false)
+		expect(sanitizeTemplateMarkdown(doc, undefined, MAX_DEPTH)).toBeUndefined()
+	})
+})
+
+describe('resolveMarkdownMarker', () => {
+	it('returns the shortest PUA sentinel prefix absent from combined text', () => {
+		expect(resolveMarkdownMarker('plain text')).toBe('\uE000\uE001')
+		expect(resolveMarkdownMarker('has \uE000\uE001 marker')).toBe('\uE000\uE002\uE001')
+		expect(resolveMarkdownMarker('\uE000\uE001 and \uE000\uE002\uE001')).toBe(
+			'\uE000\uE002\uE002\uE001',
+		)
+	})
+})
+
+describe('restoreMarkdownText', () => {
+	it('replaces indexed sentinel slots in a single pass without re-scanning fills', () => {
+		const pattern = /\uE000\uE001(\d+)\uE003/gu
+		const result = restoreMarkdownText('a \uE000\uE0010\uE003 b \uE000\uE0011\uE003', pattern, [
+			'\uE000\uE0011\uE003',
+			'end',
+		])
+
+		expect(result).toBe('a \uE000\uE0011\uE003 b end')
+	})
+})
+
+describe('restoreMarkdownInlines', () => {
+	it('collapses line breaks inside substituted dynamic fills and CodeSpanNode values', () => {
+		const pattern = /\uE000\uE001(\d+)\uE003/gu
+		const nodes: readonly InlineNode[] = [
+			{ element: 'text', value: 'Hi \uE000\uE0010\uE003' },
+			{ element: 'codeSpan', value: '\uE000\uE0011\uE003' },
+			{
+				element: 'emphasis',
+				strong: true,
+				children: [{ element: 'text', value: '\uE000\uE0010\uE003' }],
+			},
+			{
+				element: 'link',
+				href: 'https://example.com/\uE000\uE0012\uE003',
+				children: [{ element: 'text', value: '\uE000\uE0010\uE003' }],
+			},
+			{
+				element: 'image',
+				src: 'https://example.com/\uE000\uE0012\uE003.png',
+				children: [{ element: 'text', value: '\uE000\uE0010\uE003' }],
+			},
+			{ element: 'break' },
+		]
+		const restored = restoreMarkdownInlines(nodes, pattern, [
+			'line1\nline2',
+			'x\n\n[link](javascript:alert(1))\n\n`',
+			'a\nb',
+		])
+
+		expect(restored).toEqual([
+			{ element: 'text', value: 'Hi line1 line2' },
+			{ element: 'codeSpan', value: 'x  [link](javascript:alert(1))  `' },
+			{ element: 'emphasis', strong: true, children: [{ element: 'text', value: 'line1 line2' }] },
+			{
+				element: 'link',
+				href: 'https://example.com/a b',
+				children: [{ element: 'text', value: 'line1 line2' }],
+			},
+			{
+				element: 'image',
+				src: 'https://example.com/a b.png',
+				children: [{ element: 'text', value: 'line1 line2' }],
+			},
+			{ element: 'break' },
+		])
+		expect(restoreMarkdownInlines(nodes, pattern, ['x'], MAX_DEPTH)).toBe(nodes)
+	})
+})
+
+describe('restoreMarkdownBlock', () => {
+	it('sanitizes CodeBlockNode.lang while preserving verbatim line breaks inside CodeBlockNode.code', () => {
+		const pattern = /\uE000\uE001(\d+)\uE003/gu
+		const block: BlockNode = {
+			element: 'codeBlock',
+			lang: '\uE000\uE0010\uE003',
+			code: '\uE000\uE0011\uE003',
+		}
+
+		expect(restoreMarkdownBlock(block, pattern, ['ts`broken', 'first\nsecond'])).toEqual({
+			element: 'codeBlock',
+			lang: 'ts',
+			code: 'first\nsecond',
+		})
+	})
+
+	it('restores heading, paragraph, blockquote, list, table, and thematicBreak blocks while collapsing inline fill breaks', () => {
+		const pattern = /\uE000\uE001(\d+)\uE003/gu
+		const heading: BlockNode = {
+			element: 'heading',
+			level: 1,
+			children: [{ element: 'text', value: '\uE000\uE0010\uE003' }],
+		}
+		const table: BlockNode = {
+			element: 'table',
+			header: [[{ element: 'text', value: 'Col' }]],
+			rows: [[[{ element: 'text', value: '\uE000\uE0010\uE003' }]]],
+			align: [null],
+		}
+		const quoted: BlockNode = {
+			element: 'blockquote',
+			children: [
+				{ element: 'paragraph', children: [{ element: 'text', value: '\uE000\uE0010\uE003' }] },
+			],
+		}
+		const list: BlockNode = {
+			element: 'list',
+			ordered: false,
+			start: 1,
+			items: [
+				{
+					element: 'listItem',
+					children: [
+						{ element: 'paragraph', children: [{ element: 'text', value: '\uE000\uE0010\uE003' }] },
+					],
+				},
+			],
+		}
+
+		expect(restoreMarkdownBlock(heading, pattern, ['Title\nSub'])).toEqual({
+			element: 'heading',
+			level: 1,
+			children: [{ element: 'text', value: 'Title Sub' }],
+		})
+		expect(restoreMarkdownBlock(table, pattern, ['row1\nrow2'])).toEqual({
+			element: 'table',
+			header: [[{ element: 'text', value: 'Col' }]],
+			rows: [[[{ element: 'text', value: 'row1 row2' }]]],
+			align: [null],
+		})
+		expect(restoreMarkdownBlock(quoted, pattern, ['a\nb'])).toEqual({
+			element: 'blockquote',
+			children: [{ element: 'paragraph', children: [{ element: 'text', value: 'a b' }] }],
+		})
+		expect(restoreMarkdownBlock(list, pattern, ['a\nb'])).toEqual({
+			element: 'list',
+			ordered: false,
+			start: 1,
+			items: [
+				{
+					element: 'listItem',
+					children: [{ element: 'paragraph', children: [{ element: 'text', value: 'a b' }] }],
+				},
+			],
+		})
+		expect(restoreMarkdownBlock({ element: 'thematicBreak' }, pattern, [])).toEqual({
+			element: 'thematicBreak',
+		})
+		expect(restoreMarkdownBlock(heading, pattern, ['x'], MAX_DEPTH)).toBe(heading)
+	})
+})
+
+describe('buildTemplateMarkdownBlocks', () => {
+	it('parses template-authored runs and preserves canonical AST structure across round-trips', () => {
+		const fenceBlocks = buildTemplateMarkdownBlocks([
+			[true, '```'],
+			[false, 'js\n```\n[x](javascript:alert(1))\n```'],
+			[true, '\ncode\n```'],
+		])
+		const fenceDoc = { element: 'document', children: fenceBlocks } as const
+		const reparsedFence = parseMarkdown(renderMarkdown(fenceDoc))
+
+		expect(fenceBlocks).toHaveLength(1)
+		expect(
+			fenceBlocks[0] !== undefined && isCodeBlockNode(fenceBlocks[0])
+				? fenceBlocks[0].lang
+				: undefined,
+		).toBe('js')
+		expect(reparsedFence).toEqual(fenceDoc)
+		expect(Array.from(walkMarkdownNodes(reparsedFence)).some(isLinkNode)).toBe(false)
+
+		const spanBlocks = buildTemplateMarkdownBlocks([
+			[true, 'User: `'],
+			[false, 'x\n\n[click](javascript:alert(1))\n\n`'],
+			[true, '`'],
+		])
+		const spanDoc = { element: 'document', children: spanBlocks } as const
+		const reparsedSpan = parseMarkdown(renderMarkdown(spanDoc))
+
+		expect(reparsedSpan).toEqual(spanDoc)
+		expect(Array.from(walkMarkdownNodes(reparsedSpan)).some(isLinkNode)).toBe(false)
+		expect(Array.from(walkMarkdownNodes(reparsedSpan)).filter(isCodeSpanNode)).toHaveLength(1)
+
+		const plainBlocks = buildTemplateMarkdownBlocks([
+			[true, '# Static\n\n[link](javascript:alert(1))'],
+		])
+		expect(plainBlocks[0] !== undefined && isHeadingNode(plainBlocks[0])).toBe(true)
+		expect(plainBlocks[1] !== undefined && isParagraphNode(plainBlocks[1])).toBe(true)
+		expect(
+			Array.from(walkMarkdownNodes({ element: 'document', children: plainBlocks })).some(
+				isLinkNode,
+			),
+		).toBe(false)
+	})
+
+	it('keeps template-authored table and heading shapes single-row and single-heading under newline fills', () => {
+		const tableBlocks = buildTemplateMarkdownBlocks([
+			[true, '| h |\n| --- |\n| '],
+			[false, 'row1\nrow2'],
+			[true, ' |'],
+		])
+		const tableDoc = { element: 'document', children: tableBlocks } as const
+		const reparsedTable = parseMarkdown(renderMarkdown(tableDoc))
+
+		expect(reparsedTable).toEqual(tableDoc)
+		expect(
+			tableBlocks[0] !== undefined && isTableNode(tableBlocks[0]) ? tableBlocks[0].rows : [],
+		).toHaveLength(1)
 	})
 })

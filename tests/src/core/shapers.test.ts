@@ -10,10 +10,14 @@ import {
 import { createContract } from '@orkestrel/contract'
 import { isElementNode, isTextNode, parseDocument, renderHTML, walkNodes } from '@orkestrel/html'
 import {
+	isCodeBlockNode,
+	isCodeSpanNode,
 	isHeadingNode,
 	isImageNode,
 	isLinkNode,
 	isListNode,
+	isParagraphNode,
+	isTableNode,
 	isTextRun,
 	markdownToHTML,
 	parseMarkdown,
@@ -167,9 +171,87 @@ describe('templateToMarkdown', () => {
 
 		expect(nodes.some(isHeadingNode)).toBe(false)
 		expect(nodes.some(isListNode)).toBe(false)
-		expect(nodes.some((node) => isTextRun(node) && node.value === 'Hi # Owned\n\n* list')).toBe(
-			true,
-		)
+		expect(nodes.some((node) => isTextRun(node) && node.value === 'Hi # Owned  * list')).toBe(true)
+	})
+
+	it('sanitizes code block fence info strings and preserves code block body newlines across round-trips', () => {
+		const injected = templateToMarkdown('```{{ lang }}\ncode\n```', {
+			lang: 'js\n```\n[x](javascript:alert(1))\n```',
+		})
+		const reparsedInjected = parseMarkdown(renderMarkdown(injected))
+
+		expect(reparsedInjected).toEqual(injected)
+		expect(injected.children).toHaveLength(1)
+		expect(
+			injected.children[0] !== undefined && isCodeBlockNode(injected.children[0])
+				? injected.children[0].lang
+				: undefined,
+		).toBe('js')
+		expect(Array.from(walkMarkdownNodes(reparsedInjected)).some(isLinkNode)).toBe(false)
+
+		const backtickLang = templateToMarkdown('```{{ lang }}\ncode\n```', { lang: 'ts`broken' })
+		const reparsedBacktick = parseMarkdown(renderMarkdown(backtickLang))
+		expect(reparsedBacktick).toEqual(backtickLang)
+		expect(
+			backtickLang.children[0] !== undefined && isCodeBlockNode(backtickLang.children[0])
+				? backtickLang.children[0].lang
+				: undefined,
+		).toBe('ts')
+
+		const multilineCode = templateToMarkdown('```{{ lang }}\n{{ code }}\n```', {
+			lang: 'ts',
+			code: 'line1\n```\nline2',
+		})
+		const reparsedCode = parseMarkdown(renderMarkdown(multilineCode))
+		expect(reparsedCode).toEqual(multilineCode)
+		expect(
+			multilineCode.children[0] !== undefined && isCodeBlockNode(multilineCode.children[0])
+				? multilineCode.children[0].code
+				: undefined,
+		).toBe('line1\n```\nline2')
+	})
+
+	it('keeps inline code spans single-line across blank-line fill values without link injection', () => {
+		const doc = templateToMarkdown('User: `{{ v }}`', {
+			v: 'x\n\n[click](javascript:alert(1))\n\n`',
+		})
+		const reparsed = parseMarkdown(renderMarkdown(doc))
+		const nodes = Array.from(walkMarkdownNodes(reparsed))
+
+		expect(reparsed).toEqual(doc)
+		expect(nodes.filter(isCodeSpanNode)).toHaveLength(1)
+		expect(nodes.some(isLinkNode)).toBe(false)
+	})
+
+	it('keeps paragraph, table cell, and heading dynamic fills single-line so round-trips inject zero tables, rows, or paragraphs', () => {
+		const paragraphDoc = templateToMarkdown('Hi {{ v }}', {
+			v: 'a\n\n| col |\n| --- |\n| cell |',
+		})
+		const reparsedParagraph = parseMarkdown(renderMarkdown(paragraphDoc))
+		expect(reparsedParagraph).toEqual(paragraphDoc)
+		expect(Array.from(walkMarkdownNodes(reparsedParagraph)).some(isTableNode)).toBe(false)
+
+		const separateParaDoc = templateToMarkdown('Hi\n\n{{ v }}', { v: '| col |\n| --- |' })
+		const reparsedSeparate = parseMarkdown(renderMarkdown(separateParaDoc))
+		expect(reparsedSeparate).toEqual(separateParaDoc)
+		expect(reparsedSeparate.children.every(isParagraphNode)).toBe(true)
+
+		const tableDoc = templateToMarkdown('| h |\n| --- |\n| {{ v }} |', { v: 'row1\nrow2' })
+		const reparsedTable = parseMarkdown(renderMarkdown(tableDoc))
+		expect(reparsedTable).toEqual(tableDoc)
+		expect(
+			reparsedTable.children[0] !== undefined && isTableNode(reparsedTable.children[0])
+				? reparsedTable.children[0].rows
+				: [],
+		).toHaveLength(1)
+
+		const headingDoc = templateToMarkdown('# {{ v }}', { v: 'Title\nSubtitle' })
+		const reparsedHeading = parseMarkdown(renderMarkdown(headingDoc))
+		expect(reparsedHeading).toEqual(headingDoc)
+		expect(reparsedHeading.children).toHaveLength(1)
+		expect(
+			reparsedHeading.children[0] !== undefined && isHeadingNode(reparsedHeading.children[0]),
+		).toBe(true)
 	})
 
 	it('strips javascript links from embedded MarkdownNode fill values while keeping label text', () => {

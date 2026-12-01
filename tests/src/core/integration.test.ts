@@ -9,7 +9,18 @@ import {
 	templateToMarkdown,
 } from '@src/core'
 import { isElementNode, isTextNode, parseDocument, renderHTML, walkNodes } from '@orkestrel/html'
-import { markdownToHTML, parseMarkdown, renderMarkdown } from '@orkestrel/markdown'
+import {
+	isCodeBlockNode,
+	isCodeSpanNode,
+	isHeadingNode,
+	isLinkNode,
+	isParagraphNode,
+	isTableNode,
+	markdownToHTML,
+	parseMarkdown,
+	renderMarkdown,
+	walkMarkdownNodes,
+} from '@orkestrel/markdown'
 import {
 	captureError,
 	collectMatrixOwed,
@@ -469,6 +480,71 @@ describe('integration — HTML and Markdown safe pipeline', () => {
 			),
 		).toBe(true)
 		expect(renderHTML(markdownHTML)).toContain('&lt;img src=x onerror=alert(1)&gt;')
+	})
+
+	it('preserves canonical Markdown AST and safe HTML projections across all five injection vectors on round-trip', () => {
+		const fence = templateToMarkdown('```{{ lang }}\ncode\n```', {
+			lang: 'js\n```\n[x](javascript:alert(1))\n```',
+		})
+		const backtickLang = templateToMarkdown('```{{ lang }}\ncode\n```', { lang: 'ts`broken' })
+		const codeSpan = templateToMarkdown('User: `{{ v }}`', {
+			v: 'x\n\n[click](javascript:alert(1))\n\n`',
+		})
+		const paragraphTable = templateToMarkdown('Hi {{ v }}', {
+			v: 'a\n\n| col |\n| --- |\n| cell |',
+		})
+		const tableRow = templateToMarkdown('| h |\n| --- |\n| {{ v }} |', { v: 'row1\nrow2' })
+		const headingSplit = templateToMarkdown('# {{ v }}', { v: 'Title\nSubtitle' })
+
+		const reparsedFence = parseMarkdown(renderMarkdown(fence))
+		const reparsedBacktickLang = parseMarkdown(renderMarkdown(backtickLang))
+		const reparsedCodeSpan = parseMarkdown(renderMarkdown(codeSpan))
+		const reparsedParagraphTable = parseMarkdown(renderMarkdown(paragraphTable))
+		const reparsedTableRow = parseMarkdown(renderMarkdown(tableRow))
+		const reparsedHeadingSplit = parseMarkdown(renderMarkdown(headingSplit))
+
+		expect(reparsedFence).toEqual(fence)
+		expect(
+			reparsedFence.children[0] !== undefined && isCodeBlockNode(reparsedFence.children[0])
+				? reparsedFence.children[0].lang
+				: undefined,
+		).toBe('js')
+		expect(Array.from(walkMarkdownNodes(reparsedFence)).some(isLinkNode)).toBe(false)
+
+		expect(reparsedBacktickLang).toEqual(backtickLang)
+		expect(
+			reparsedBacktickLang.children[0] !== undefined &&
+				isCodeBlockNode(reparsedBacktickLang.children[0])
+				? reparsedBacktickLang.children[0].lang
+				: undefined,
+		).toBe('ts')
+
+		expect(reparsedCodeSpan).toEqual(codeSpan)
+		expect(Array.from(walkMarkdownNodes(reparsedCodeSpan)).filter(isCodeSpanNode)).toHaveLength(1)
+		expect(Array.from(walkMarkdownNodes(reparsedCodeSpan)).some(isLinkNode)).toBe(false)
+
+		expect(reparsedParagraphTable).toEqual(paragraphTable)
+		expect(reparsedParagraphTable.children.every(isParagraphNode)).toBe(true)
+		expect(Array.from(walkMarkdownNodes(reparsedParagraphTable)).some(isTableNode)).toBe(false)
+
+		expect(reparsedTableRow).toEqual(tableRow)
+		expect(
+			reparsedTableRow.children[0] !== undefined && isTableNode(reparsedTableRow.children[0])
+				? reparsedTableRow.children[0].rows
+				: [],
+		).toHaveLength(1)
+
+		expect(reparsedHeadingSplit).toEqual(headingSplit)
+		expect(reparsedHeadingSplit.children).toHaveLength(1)
+		expect(
+			reparsedHeadingSplit.children[0] !== undefined &&
+				isHeadingNode(reparsedHeadingSplit.children[0]),
+		).toBe(true)
+
+		expect(renderHTML(markdownToHTML(reparsedFence))).not.toContain('<a ')
+		expect(renderHTML(markdownToHTML(reparsedCodeSpan))).not.toContain('<a ')
+		expect(renderHTML(markdownToHTML(reparsedParagraphTable))).not.toContain('<table')
+		expect(renderHTML(markdownToHTML(reparsedHeadingSplit))).not.toContain('<p>')
 	})
 })
 

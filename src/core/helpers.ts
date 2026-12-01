@@ -1,5 +1,12 @@
 import type { FieldPath } from '@orkestrel/contract'
-import type { HTMLDocument } from '@orkestrel/html'
+import type { HTMLDocument, HTMLSanitizeOptions } from '@orkestrel/html'
+import type {
+	BlockNode,
+	InlineNode,
+	ListItemNode,
+	MarkdownDocument,
+	MarkdownNode,
+} from '@orkestrel/markdown'
 import type {
 	TemplateDerivation,
 	TemplateDocument,
@@ -33,8 +40,22 @@ import {
 	keyOf,
 	resolveField,
 } from '@orkestrel/contract'
-import { createHTML, isHTMLNode, MAX_DEPTH, renderHTML } from '@orkestrel/html'
-import { isMarkdownNode, renderMarkdown } from '@orkestrel/markdown'
+import {
+	createHTML,
+	isHTMLNode,
+	MAX_DEPTH,
+	renderHTML,
+	SAFE_URL_SCHEMES,
+	sanitizeURL,
+} from '@orkestrel/html'
+import {
+	coalesceText,
+	flattenText,
+	isBlockNode,
+	isMarkdownNode,
+	parseMarkdown,
+	renderMarkdown,
+} from '@orkestrel/markdown'
 import {
 	DEFAULT_LOCALE,
 	DEFAULT_MISSING_POLICY,
@@ -3331,4 +3352,503 @@ export function renderTemplate(node: TemplateNode): string {
 			? renderTemplateNodes(node.children, true)
 			: renderTemplateNodes([node], true)
 	return node.syntax === 'document' && rendered.endsWith('\n') ? `${rendered}\n` : rendered
+}
+
+// === Markdown sanitization and template projection leaves
+
+/**
+ * Sanitizes a fenced code block language info string to a single token free of
+ * whitespace, line breaks, backticks, and tildes.
+ *
+ * @param lang - The raw fence info-string language value
+ * @returns The sanitized single-token language tag, or `undefined` when empty
+ *
+ * @example
+ * ```ts
+ * import { sanitizeTemplateMarkdownLanguage } from '@orkestrel/template'
+ *
+ * sanitizeTemplateMarkdownLanguage('ts\n```\n[x](javascript:alert(1))') // 'ts'
+ * sanitizeTemplateMarkdownLanguage('  ') // undefined
+ * ```
+ */
+export function sanitizeTemplateMarkdownLanguage(lang: string): string | undefined {
+	const token = /^[^\s`~]+/u.exec(lang.trim())?.[0]
+	return token !== undefined && token.length > 0 ? token : undefined
+}
+
+/**
+ * Collapses line breaks inside inline markdown text to single spaces so inline
+ * spans stay on one line through round-trip parsing.
+ *
+ * @param value - The inline text string to normalize
+ * @returns The single-line string with `\r\n`, `\r`, and `\n` replaced by `' '`
+ *
+ * @example
+ * ```ts
+ * import { normalizeTemplateMarkdownText } from '@orkestrel/template'
+ *
+ * normalizeTemplateMarkdownText('a\n\nb') // 'a  b'
+ * ```
+ */
+export function normalizeTemplateMarkdownText(value: string): string {
+	return value.replace(/\r\n?|\n/gu, ' ')
+}
+
+/**
+ * Sanitizes inline `@orkestrel/markdown` nodes recursively by unwrapping unsafe
+ * `LinkNode` elements, dropping unsafe `ImageNode` elements, and collapsing
+ * line breaks inside `CodeSpanNode` values.
+ *
+ * @param nodes - The inline nodes to sanitize
+ * @param options - Optional HTML sanitization allowlist settings
+ * @param depth - Current recursion depth. Default: `0`
+ * @returns The sanitized inline nodes
+ *
+ * @example
+ * ```ts
+ * import { parseInline } from '@orkestrel/markdown'
+ * import { sanitizeTemplateMarkdownInlines } from '@orkestrel/template'
+ *
+ * sanitizeTemplateMarkdownInlines(parseInline('[x](javascript:alert(1))')) // [{ element: 'text', value: 'x' }]
+ * ```
+ */
+export function sanitizeTemplateMarkdownInlines(
+	nodes: readonly InlineNode[],
+	options?: HTMLSanitizeOptions,
+	depth = 0,
+): readonly InlineNode[] {
+	if (depth >= MAX_DEPTH) return []
+	const schemes = options?.schemes ?? SAFE_URL_SCHEMES
+	const sanitized: InlineNode[] = []
+	for (const child of nodes) {
+		if (child.element === 'codeSpan') {
+			sanitized.push({
+				element: 'codeSpan',
+				value: normalizeTemplateMarkdownText(child.value),
+			})
+			continue
+		}
+		if (child.element === 'link') {
+			const children = sanitizeTemplateMarkdownInlines(child.children, options, depth + 1)
+			const cleanHref = sanitizeURL(child.href, schemes)
+			if (cleanHref === '') {
+				for (const inner of children) sanitized.push(inner)
+			} else {
+				sanitized.push({ element: 'link', href: cleanHref, children })
+			}
+			continue
+		}
+		if (child.element === 'image') {
+			const cleanSrc = sanitizeURL(child.src, schemes)
+			if (cleanSrc !== '') {
+				sanitized.push({
+					element: 'image',
+					src: cleanSrc,
+					children: sanitizeTemplateMarkdownInlines(child.children, options, depth + 1),
+				})
+			}
+			continue
+		}
+		if (child.element === 'emphasis') {
+			sanitized.push({
+				element: 'emphasis',
+				strong: child.strong,
+				children: sanitizeTemplateMarkdownInlines(child.children, options, depth + 1),
+			})
+			continue
+		}
+		sanitized.push(child)
+	}
+	return coalesceText(sanitized)
+}
+
+/**
+ * Sanitizes block `@orkestrel/markdown` nodes recursively through
+ * `sanitizeTemplateMarkdown`, dropping any node that sanitizes to `undefined`.
+ *
+ * @param nodes - The block nodes to sanitize
+ * @param options - Optional HTML sanitization allowlist settings
+ * @param depth - Current recursion depth. Default: `0`
+ * @returns The sanitized block nodes
+ *
+ * @example
+ * ```ts
+ * import { parseMarkdown } from '@orkestrel/markdown'
+ * import { sanitizeTemplateMarkdownBlocks } from '@orkestrel/template'
+ *
+ * sanitizeTemplateMarkdownBlocks(parseMarkdown('Hi').children).length // 1
+ * ```
+ */
+export function sanitizeTemplateMarkdownBlocks(
+	nodes: readonly BlockNode[],
+	options?: HTMLSanitizeOptions,
+	depth = 0,
+): readonly BlockNode[] {
+	if (depth >= MAX_DEPTH) return []
+	const blocks: BlockNode[] = []
+	for (const block of nodes) {
+		const clean = sanitizeTemplateMarkdown(block, options, depth)
+		if (clean !== undefined && isBlockNode(clean)) blocks.push(clean)
+	}
+	return blocks
+}
+
+/**
+ * Sanitizes a `@orkestrel/markdown` node recursively by unwrapping any
+ * `LinkNode` whose `href` fails `sanitizeURL`, dropping any `ImageNode` whose
+ * `src` fails `sanitizeURL`, collapsing `CodeSpanNode` line breaks, and
+ * sanitizing `CodeBlockNode` fence languages.
+ *
+ * @param node - The markdown AST node to sanitize
+ * @param options - Optional HTML sanitization allowlist settings
+ * @param depth - Current recursion depth. Default: `0`
+ * @returns The sanitized node, or `undefined` when dropped
+ *
+ * @example
+ * ```ts
+ * import { parseMarkdown } from '@orkestrel/markdown'
+ * import { sanitizeTemplateMarkdown } from '@orkestrel/template'
+ *
+ * sanitizeTemplateMarkdown(parseMarkdown('![x](javascript:alert(1))')) // { element: 'document', children: [{ element: 'paragraph', children: [] }] }
+ * ```
+ */
+export function sanitizeTemplateMarkdown(
+	node: MarkdownNode,
+	options?: HTMLSanitizeOptions,
+	depth = 0,
+): MarkdownNode | undefined {
+	if (depth >= MAX_DEPTH) return undefined
+	const schemes = options?.schemes ?? SAFE_URL_SCHEMES
+	switch (node.element) {
+		case 'text':
+		case 'break':
+		case 'thematicBreak':
+			return node
+		case 'codeSpan':
+			return {
+				element: 'codeSpan',
+				value: normalizeTemplateMarkdownText(node.value),
+			}
+		case 'codeBlock': {
+			const lang = node.lang !== undefined ? sanitizeTemplateMarkdownLanguage(node.lang) : undefined
+			return {
+				element: 'codeBlock',
+				...(lang !== undefined ? { lang } : {}),
+				code: node.code,
+			}
+		}
+		case 'image': {
+			const cleanSrc = sanitizeURL(node.src, schemes)
+			if (cleanSrc === '') return undefined
+			return {
+				element: 'image',
+				src: cleanSrc,
+				children: sanitizeTemplateMarkdownInlines(node.children, options, depth + 1),
+			}
+		}
+		case 'link': {
+			const children = sanitizeTemplateMarkdownInlines(node.children, options, depth + 1)
+			const cleanHref = sanitizeURL(node.href, schemes)
+			if (cleanHref === '') {
+				if (children.length === 0) return undefined
+				if (children.length === 1) return children[0]
+				return {
+					element: 'text',
+					value: children.map((child) => flattenText(child)).join(''),
+				}
+			}
+			return { element: 'link', href: cleanHref, children }
+		}
+		case 'emphasis':
+			return {
+				element: 'emphasis',
+				strong: node.strong,
+				children: sanitizeTemplateMarkdownInlines(node.children, options, depth + 1),
+			}
+		case 'heading':
+			return {
+				element: 'heading',
+				level: node.level,
+				children: sanitizeTemplateMarkdownInlines(node.children, options, depth + 1),
+			}
+		case 'paragraph':
+			return {
+				element: 'paragraph',
+				children: sanitizeTemplateMarkdownInlines(node.children, options, depth + 1),
+			}
+		case 'blockquote':
+			return {
+				element: 'blockquote',
+				children: sanitizeTemplateMarkdownBlocks(node.children, options, depth + 1),
+			}
+		case 'listItem':
+			return {
+				element: 'listItem',
+				children: sanitizeTemplateMarkdownBlocks(node.children, options, depth + 1),
+			}
+		case 'list': {
+			const items: ListItemNode[] = node.items.map((item) => ({
+				element: 'listItem',
+				children: sanitizeTemplateMarkdownBlocks(item.children, options, depth + 1),
+			}))
+			return { element: 'list', ordered: node.ordered, start: node.start, items }
+		}
+		case 'table':
+			return {
+				element: 'table',
+				header: node.header.map((cell) =>
+					sanitizeTemplateMarkdownInlines(cell, options, depth + 1),
+				),
+				rows: node.rows.map((row) =>
+					row.map((cell) => sanitizeTemplateMarkdownInlines(cell, options, depth + 1)),
+				),
+				align: node.align,
+			}
+		case 'document':
+			return {
+				element: 'document',
+				children: sanitizeTemplateMarkdownBlocks(node.children, options, depth + 1),
+			}
+	}
+}
+
+/**
+ * Resolves a Private Use Area sentinel prefix guaranteed absent from `combined`.
+ *
+ * @param combined - Concatenated template text and fill values in one markdown run
+ * @returns The collision-free sentinel prefix
+ *
+ * @example
+ * ```ts
+ * import { resolveMarkdownMarker } from '@orkestrel/template'
+ *
+ * resolveMarkdownMarker('plain text') // '\uE000\uE001'
+ * ```
+ */
+export function resolveMarkdownMarker(combined: string): string {
+	for (let k = 0; k <= combined.length; k += 1) {
+		const candidate = `\uE000${'\uE002'.repeat(k)}\uE001`
+		if (!combined.includes(candidate)) return candidate
+	}
+	return `\uE000${'\uE002'.repeat(combined.length + 1)}\uE001`
+}
+
+/**
+ * Replaces every sentinel slot in a parsed markdown leaf string with its
+ * literal dynamic fill string in a single pass.
+ *
+ * @param text - Parsed leaf string possibly holding sentinel slots
+ * @param pattern - RegExp matching sentinel slots for this run
+ * @param fills - Indexed dynamic fill strings
+ * @returns The restored literal string
+ *
+ * @example
+ * ```ts
+ * import { restoreMarkdownText } from '@orkestrel/template'
+ *
+ * restoreMarkdownText('\uE000\uE0010\uE003', /\uE000\uE001(\d+)\uE003/gu, ['Ada']) // 'Ada'
+ * ```
+ */
+export function restoreMarkdownText(
+	text: string,
+	pattern: RegExp,
+	fills: readonly string[],
+): string {
+	return text.replace(new RegExp(pattern.source, pattern.flags), (match, digits: string) => {
+		const value = fills[Number(digits)]
+		return value ?? match
+	})
+}
+
+/**
+ * Restores sentinel slots inside a list of parsed inline markdown nodes,
+ * collapsing line breaks inside substituted dynamic fills and `CodeSpanNode`
+ * values so inline content stays single-line across round-trips.
+ *
+ * @param nodes - Inline nodes parsed from sentinel-substituted markdown
+ * @param pattern - RegExp matching sentinel slots
+ * @param fills - Indexed dynamic fill strings
+ * @param depth - Current recursion depth. Default: `0`
+ * @returns The inline nodes with dynamic fills restored as literal leaves
+ *
+ * @example
+ * ```ts
+ * import { restoreMarkdownInlines } from '@orkestrel/template'
+ *
+ * restoreMarkdownInlines([{ element: 'text', value: 'hi' }], /\uE000\uE001(\d+)\uE003/gu, []) // [{ element: 'text', value: 'hi' }]
+ * ```
+ */
+export function restoreMarkdownInlines(
+	nodes: readonly InlineNode[],
+	pattern: RegExp,
+	fills: readonly string[],
+	depth = 0,
+): readonly InlineNode[] {
+	if (depth >= MAX_DEPTH) return nodes
+	const inlineFills = fills.some((fill) => /[\r\n]/u.test(fill))
+		? fills.map((fill) => normalizeTemplateMarkdownText(fill))
+		: fills
+	return nodes.map((node) => {
+		switch (node.element) {
+			case 'text':
+				return { element: 'text', value: restoreMarkdownText(node.value, pattern, inlineFills) }
+			case 'codeSpan':
+				return {
+					element: 'codeSpan',
+					value: normalizeTemplateMarkdownText(
+						restoreMarkdownText(node.value, pattern, inlineFills),
+					),
+				}
+			case 'break':
+				return node
+			case 'emphasis':
+				return {
+					element: 'emphasis',
+					strong: node.strong,
+					children: restoreMarkdownInlines(node.children, pattern, inlineFills, depth + 1),
+				}
+			case 'link':
+				return {
+					element: 'link',
+					href: restoreMarkdownText(node.href, pattern, inlineFills),
+					children: restoreMarkdownInlines(node.children, pattern, inlineFills, depth + 1),
+				}
+			case 'image':
+				return {
+					element: 'image',
+					src: restoreMarkdownText(node.src, pattern, inlineFills),
+					children: restoreMarkdownInlines(node.children, pattern, inlineFills, depth + 1),
+				}
+		}
+	})
+}
+
+/**
+ * Restores sentinel slots inside a parsed block markdown node, keeping
+ * verbatim line breaks only inside `CodeBlockNode.code` and sanitizing
+ * `CodeBlockNode.lang` to a single token.
+ *
+ * @param node - Block node parsed from sentinel-substituted markdown
+ * @param pattern - RegExp matching sentinel slots
+ * @param fills - Indexed dynamic fill strings
+ * @param depth - Current recursion depth. Default: `0`
+ * @returns The block node with dynamic fills restored as literal leaves
+ *
+ * @example
+ * ```ts
+ * import { restoreMarkdownBlock } from '@orkestrel/template'
+ *
+ * restoreMarkdownBlock({ element: 'thematicBreak' }, /\uE000\uE001(\d+)\uE003/gu, []) // { element: 'thematicBreak' }
+ * ```
+ */
+export function restoreMarkdownBlock(
+	node: BlockNode,
+	pattern: RegExp,
+	fills: readonly string[],
+	depth = 0,
+): BlockNode {
+	if (depth >= MAX_DEPTH) return node
+	switch (node.element) {
+		case 'thematicBreak':
+			return node
+		case 'heading':
+			return {
+				element: 'heading',
+				level: node.level,
+				children: restoreMarkdownInlines(node.children, pattern, fills, depth + 1),
+			}
+		case 'paragraph':
+			return {
+				element: 'paragraph',
+				children: restoreMarkdownInlines(node.children, pattern, fills, depth + 1),
+			}
+		case 'codeBlock': {
+			const lang =
+				node.lang !== undefined
+					? sanitizeTemplateMarkdownLanguage(restoreMarkdownText(node.lang, pattern, fills))
+					: undefined
+			return {
+				element: 'codeBlock',
+				...(lang !== undefined ? { lang } : {}),
+				code: restoreMarkdownText(node.code, pattern, fills),
+			}
+		}
+		case 'blockquote':
+			return {
+				element: 'blockquote',
+				children: node.children.map((child) =>
+					restoreMarkdownBlock(child, pattern, fills, depth + 1),
+				),
+			}
+		case 'list':
+			return {
+				element: 'list',
+				ordered: node.ordered,
+				start: node.start,
+				items: node.items.map((item) => ({
+					element: 'listItem',
+					children: item.children.map((child) =>
+						restoreMarkdownBlock(child, pattern, fills, depth + 1),
+					),
+				})),
+			}
+		case 'table':
+			return {
+				element: 'table',
+				header: node.header.map((cell) => restoreMarkdownInlines(cell, pattern, fills, depth + 1)),
+				rows: node.rows.map((row) =>
+					row.map((cell) => restoreMarkdownInlines(cell, pattern, fills, depth + 1)),
+				),
+				align: node.align,
+			}
+	}
+}
+
+/**
+ * Builds sanitized markdown blocks from a contiguous run of template-authored
+ * literal text (`true`) and dynamic scalar fill strings (`false`), keeping
+ * dynamic scalars strictly literal leaf text.
+ *
+ * @param run - Ordered `[literal, text]` entries in the run
+ * @param options - Optional HTML sanitization allowlist settings
+ * @returns The sanitized block nodes produced from the run
+ *
+ * @example
+ * ```ts
+ * import { buildTemplateMarkdownBlocks } from '@orkestrel/template'
+ *
+ * buildTemplateMarkdownBlocks([[true, '# '], [false, 'Ada']])[0]?.element // 'heading'
+ * ```
+ */
+export function buildTemplateMarkdownBlocks(
+	run: ReadonlyArray<readonly [literal: boolean, text: string]>,
+	options?: HTMLSanitizeOptions,
+): readonly BlockNode[] {
+	const hasFill = run.some(([literal, text]) => !literal && text.length > 0)
+	if (!hasFill) {
+		const parsed = parseMarkdown(run.map(([, text]) => text).join(''))
+		const clean = sanitizeTemplateMarkdown(parsed, options)
+		return clean !== undefined && clean.element === 'document' ? clean.children : []
+	}
+	const combined = run.map(([, text]) => text).join('')
+	const prefix = resolveMarkdownMarker(combined)
+	const fills: string[] = []
+	const markedParts: string[] = []
+	for (const [literal, text] of run) {
+		if (literal || text.length === 0) {
+			markedParts.push(text)
+			continue
+		}
+		const slot = `${prefix}${fills.length}\uE003`
+		fills.push(text)
+		markedParts.push(slot)
+	}
+	const parsed = parseMarkdown(markedParts.join(''))
+	const pattern = new RegExp(`${prefix}(\\d+)\uE003`, 'gu')
+	const restored: MarkdownDocument = {
+		element: 'document',
+		children: parsed.children.map((block) => restoreMarkdownBlock(block, pattern, fills)),
+	}
+	const clean = sanitizeTemplateMarkdown(restored, options)
+	return clean !== undefined && clean.element === 'document' ? clean.children : []
 }

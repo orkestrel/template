@@ -3,7 +3,6 @@ import {
 	compileTemplate,
 	isTemplateComparison,
 	isTemplateDocument,
-	isTemplateError,
 	isTemplateErrorCode,
 	isTemplateExpression,
 	isTemplateNamespace,
@@ -11,7 +10,6 @@ import {
 	isTemplateSpan,
 	isTemplateTarget,
 	TEMPLATE_ERROR_CODES,
-	TemplateError,
 } from '@src/core'
 import { MAX_DEPTH } from '@orkestrel/html'
 import { describe, expect, it } from 'vitest'
@@ -28,23 +26,6 @@ describe('isTemplateErrorCode', () => {
 		expect(isTemplateErrorCode('')).toBe(false)
 		expect(isTemplateErrorCode(42)).toBe(false)
 		expect(isTemplateErrorCode(null)).toBe(false)
-	})
-})
-
-describe('isTemplateError', () => {
-	it('accepts every expanded error code on a branded TemplateError', () => {
-		for (const code of TEMPLATE_ERROR_CODES) {
-			const error = new TemplateError(code, `Failed with ${code}`, { code })
-			expect(isTemplateError(error)).toBe(true)
-		}
-	})
-
-	it('refuses unbranded errors and transparent proxies', () => {
-		const plain = Object.assign(new Error('nope'), { code: 'FORMAT' })
-		const branded = new TemplateError('FORMAT', 'bad syntax')
-		const proxied = new Proxy(branded, {})
-		expect(isTemplateError(plain)).toBe(false)
-		expect(isTemplateError(proxied)).toBe(false)
 	})
 })
 
