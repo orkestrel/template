@@ -209,7 +209,7 @@ export function templateToMarkdown(
 		}
 		const sanitized = sanitizeTemplateMarkdown(part, options?.sanitize)
 		if (sanitized === undefined) continue
-		if (sanitized.element === 'document' || sanitized.element === 'listItem') {
+		if (sanitized.element === 'document' || sanitized.element === 'entry') {
 			for (const block of sanitized.children) blocks.push(block)
 		} else if (isBlockNode(sanitized)) {
 			blocks.push(sanitized)

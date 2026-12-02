@@ -3421,9 +3421,9 @@ export function sanitizeTemplateMarkdownInlines(
 	const schemes = options?.schemes ?? SAFE_URL_SCHEMES
 	const sanitized: InlineNode[] = []
 	for (const child of nodes) {
-		if (child.element === 'codeSpan') {
+		if (child.element === 'code') {
 			sanitized.push({
-				element: 'codeSpan',
+				element: 'code',
 				value: normalizeTemplateMarkdownText(child.value),
 			})
 			continue
@@ -3522,17 +3522,17 @@ export function sanitizeTemplateMarkdown(
 	switch (node.element) {
 		case 'text':
 		case 'break':
-		case 'thematicBreak':
+		case 'rule':
 			return node
-		case 'codeSpan':
+		case 'code':
 			return {
-				element: 'codeSpan',
+				element: 'code',
 				value: normalizeTemplateMarkdownText(node.value),
 			}
-		case 'codeBlock': {
+		case 'fence': {
 			const lang = node.lang !== undefined ? sanitizeTemplateMarkdownLanguage(node.lang) : undefined
 			return {
-				element: 'codeBlock',
+				element: 'fence',
 				...(lang !== undefined ? { lang } : {}),
 				code: node.code,
 			}
@@ -3581,14 +3581,14 @@ export function sanitizeTemplateMarkdown(
 				element: 'blockquote',
 				children: sanitizeTemplateMarkdownBlocks(node.children, options, depth + 1),
 			}
-		case 'listItem':
+		case 'entry':
 			return {
-				element: 'listItem',
+				element: 'entry',
 				children: sanitizeTemplateMarkdownBlocks(node.children, options, depth + 1),
 			}
 		case 'list': {
 			const items: ListItemNode[] = node.items.map((item) => ({
-				element: 'listItem',
+				element: 'entry',
 				children: sanitizeTemplateMarkdownBlocks(item.children, options, depth + 1),
 			}))
 			return { element: 'list', ordered: node.ordered, start: node.start, items }
@@ -3613,7 +3613,7 @@ export function sanitizeTemplateMarkdown(
 }
 
 /**
- * Resolves a Private Use Area sentinel prefix guaranteed absent from `combined`.
+ * Resolves a Private Use Area sentinel prefix absent from `combined`.
  *
  * @param combined - Concatenated template text and fill values in one markdown run
  * @returns The collision-free sentinel prefix
@@ -3692,9 +3692,9 @@ export function restoreMarkdownInlines(
 		switch (node.element) {
 			case 'text':
 				return { element: 'text', value: restoreMarkdownText(node.value, pattern, inlineFills) }
-			case 'codeSpan':
+			case 'code':
 				return {
-					element: 'codeSpan',
+					element: 'code',
 					value: normalizeTemplateMarkdownText(
 						restoreMarkdownText(node.value, pattern, inlineFills),
 					),
@@ -3738,7 +3738,7 @@ export function restoreMarkdownInlines(
  * ```ts
  * import { restoreMarkdownBlock } from '@orkestrel/template'
  *
- * restoreMarkdownBlock({ element: 'thematicBreak' }, /\uE000\uE001(\d+)\uE003/gu, []) // { element: 'thematicBreak' }
+ * restoreMarkdownBlock({ element: 'rule' }, /\uE000\uE001(\d+)\uE003/gu, []) // { element: 'rule' }
  * ```
  */
 export function restoreMarkdownBlock(
@@ -3749,7 +3749,7 @@ export function restoreMarkdownBlock(
 ): BlockNode {
 	if (depth >= MAX_DEPTH) return node
 	switch (node.element) {
-		case 'thematicBreak':
+		case 'rule':
 			return node
 		case 'heading':
 			return {
@@ -3762,13 +3762,13 @@ export function restoreMarkdownBlock(
 				element: 'paragraph',
 				children: restoreMarkdownInlines(node.children, pattern, fills, depth + 1),
 			}
-		case 'codeBlock': {
+		case 'fence': {
 			const lang =
 				node.lang !== undefined
 					? sanitizeTemplateMarkdownLanguage(restoreMarkdownText(node.lang, pattern, fills))
 					: undefined
 			return {
-				element: 'codeBlock',
+				element: 'fence',
 				...(lang !== undefined ? { lang } : {}),
 				code: restoreMarkdownText(node.code, pattern, fills),
 			}
@@ -3786,7 +3786,7 @@ export function restoreMarkdownBlock(
 				ordered: node.ordered,
 				start: node.start,
 				items: node.items.map((item) => ({
-					element: 'listItem',
+					element: 'entry',
 					children: item.children.map((child) =>
 						restoreMarkdownBlock(child, pattern, fills, depth + 1),
 					),

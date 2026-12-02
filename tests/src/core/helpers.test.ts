@@ -670,7 +670,7 @@ describe('sanitizeTemplateMarkdownInlines', () => {
 
 	it('collapses line breaks inside inline code spans and respects MAX_DEPTH', () => {
 		const nodes: readonly InlineNode[] = [
-			{ element: 'codeSpan', value: 'a\r\n\nb' },
+			{ element: 'code', value: 'a\r\n\nb' },
 			{
 				element: 'link',
 				href: 'https://example.com',
@@ -679,7 +679,7 @@ describe('sanitizeTemplateMarkdownInlines', () => {
 		]
 
 		expect(sanitizeTemplateMarkdownInlines(nodes)).toEqual([
-			{ element: 'codeSpan', value: 'a  b' },
+			{ element: 'code', value: 'a  b' },
 			{
 				element: 'link',
 				href: 'https://example.com',
@@ -761,32 +761,32 @@ describe('sanitizeTemplateMarkdown', () => {
 	it('sanitizes CodeBlockNode.lang and collapses CodeSpanNode.value line breaks', () => {
 		expect(
 			sanitizeTemplateMarkdown({
-				element: 'codeBlock',
+				element: 'fence',
 				lang: 'ts\n```\n[x](javascript:alert(1))',
 				code: 'const x = 1\nconst y = 2',
 			}),
 		).toEqual({
-			element: 'codeBlock',
+			element: 'fence',
 			lang: 'ts',
 			code: 'const x = 1\nconst y = 2',
 		})
 		expect(
 			sanitizeTemplateMarkdown({
-				element: 'codeBlock',
+				element: 'fence',
 				lang: '```bad',
 				code: 'x',
 			}),
 		).toEqual({
-			element: 'codeBlock',
+			element: 'fence',
 			code: 'x',
 		})
 		expect(
 			sanitizeTemplateMarkdown({
-				element: 'codeSpan',
+				element: 'code',
 				value: 'x\n\ny',
 			}),
 		).toEqual({
-			element: 'codeSpan',
+			element: 'code',
 			value: 'x  y',
 		})
 	})
@@ -830,7 +830,7 @@ describe('restoreMarkdownInlines', () => {
 		const pattern = /\uE000\uE001(\d+)\uE003/gu
 		const nodes: readonly InlineNode[] = [
 			{ element: 'text', value: 'Hi \uE000\uE0010\uE003' },
-			{ element: 'codeSpan', value: '\uE000\uE0011\uE003' },
+			{ element: 'code', value: '\uE000\uE0011\uE003' },
 			{
 				element: 'emphasis',
 				strong: true,
@@ -856,7 +856,7 @@ describe('restoreMarkdownInlines', () => {
 
 		expect(restored).toEqual([
 			{ element: 'text', value: 'Hi line1 line2' },
-			{ element: 'codeSpan', value: 'x  [link](javascript:alert(1))  `' },
+			{ element: 'code', value: 'x  [link](javascript:alert(1))  `' },
 			{ element: 'emphasis', strong: true, children: [{ element: 'text', value: 'line1 line2' }] },
 			{
 				element: 'link',
@@ -878,19 +878,19 @@ describe('restoreMarkdownBlock', () => {
 	it('sanitizes CodeBlockNode.lang while preserving verbatim line breaks inside CodeBlockNode.code', () => {
 		const pattern = /\uE000\uE001(\d+)\uE003/gu
 		const block: BlockNode = {
-			element: 'codeBlock',
+			element: 'fence',
 			lang: '\uE000\uE0010\uE003',
 			code: '\uE000\uE0011\uE003',
 		}
 
 		expect(restoreMarkdownBlock(block, pattern, ['ts`broken', 'first\nsecond'])).toEqual({
-			element: 'codeBlock',
+			element: 'fence',
 			lang: 'ts',
 			code: 'first\nsecond',
 		})
 	})
 
-	it('restores heading, paragraph, blockquote, list, table, and thematicBreak blocks while collapsing inline fill breaks', () => {
+	it('restores heading, paragraph, blockquote, list, table, and rule blocks while collapsing inline fill breaks', () => {
 		const pattern = /\uE000\uE001(\d+)\uE003/gu
 		const heading: BlockNode = {
 			element: 'heading',
@@ -915,7 +915,7 @@ describe('restoreMarkdownBlock', () => {
 			start: 1,
 			items: [
 				{
-					element: 'listItem',
+					element: 'entry',
 					children: [
 						{ element: 'paragraph', children: [{ element: 'text', value: '\uE000\uE0010\uE003' }] },
 					],
@@ -944,13 +944,13 @@ describe('restoreMarkdownBlock', () => {
 			start: 1,
 			items: [
 				{
-					element: 'listItem',
+					element: 'entry',
 					children: [{ element: 'paragraph', children: [{ element: 'text', value: 'a b' }] }],
 				},
 			],
 		})
-		expect(restoreMarkdownBlock({ element: 'thematicBreak' }, pattern, [])).toEqual({
-			element: 'thematicBreak',
+		expect(restoreMarkdownBlock({ element: 'rule' }, pattern, [])).toEqual({
+			element: 'rule',
 		})
 		expect(restoreMarkdownBlock(heading, pattern, ['x'], MAX_DEPTH)).toBe(heading)
 	})
