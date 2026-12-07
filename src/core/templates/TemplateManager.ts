@@ -84,7 +84,7 @@ export class TemplateManager implements TemplateManagerInterface {
 	 * @param template - The template instance or options to register
 	 * @param options - `replace` — overwrite an existing entry sharing the same id instead of throwing
 	 * @returns The registered {@link TemplateInterface}
-	 * @throws {@link TemplateError} Thrown when the id is already registered and `options.replace` is not `true` (coded `CONFLICT`), or when an options bag declares a duplicate placeholder `name` or an empty `path` (coded `INVALID`)
+	 * @throws {@link TemplateError} Thrown when the id is already registered and `options.replace` is not `true` (coded `CONFLICT`), or when an options bag declares an invalid `id`, `name`, or placeholder `name`, `path`, or `fallback` (coded `INVALID`)
 	 *
 	 * @example
 	 * ```ts

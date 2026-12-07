@@ -1,5 +1,11 @@
 import type { TemplateInterface, TemplatePlaceholder } from '@src/core'
-import { isTemplateError, Template, TemplateTree } from '@src/core'
+import {
+	isTemplateDefinition,
+	isTemplateError,
+	Template,
+	templateDefinitionContract,
+	TemplateTree,
+} from '@src/core'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
@@ -234,6 +240,52 @@ describe('Template — constructor validation (R3)', () => {
 
 		expect(isTemplateError(error) && error.code === 'INVALID').toBe(true)
 	})
+
+	it('throws TemplateError coded INVALID on empty id, empty name, empty placeholder name, empty string or segment path, or non-JSON fallback', () => {
+		const emptyId = captureError(() => new Template({ id: '', name: 'n', content: 'c' }))
+		expect(isTemplateError(emptyId) && emptyId.code === 'INVALID').toBe(true)
+
+		const emptyName = captureError(() => new Template({ name: '', content: 'c' }))
+		expect(isTemplateError(emptyName) && emptyName.code === 'INVALID').toBe(true)
+
+		const emptyPlaceholder = captureError(
+			() => new Template({ name: 'n', content: 'c', placeholders: [{ name: '' }] }),
+		)
+		expect(isTemplateError(emptyPlaceholder) && emptyPlaceholder.code === 'INVALID').toBe(true)
+
+		const emptyStringPath = captureError(
+			() => new Template({ name: 'n', content: 'c', placeholders: [{ name: 'a', path: '' }] }),
+		)
+		expect(isTemplateError(emptyStringPath) && emptyStringPath.code === 'INVALID').toBe(true)
+
+		const emptySegmentPath = captureError(
+			() =>
+				new Template({
+					name: 'n',
+					content: 'c',
+					placeholders: [{ name: 'a', path: ['user', ''] }],
+				}),
+		)
+		expect(isTemplateError(emptySegmentPath) && emptySegmentPath.code === 'INVALID').toBe(true)
+
+		const cyclic: Record<string, unknown> = {}
+		cyclic.self = cyclic
+		const badFallbacks: readonly unknown[] = [
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			String,
+			new Map(),
+			cyclic,
+		]
+		for (const fallback of badFallbacks) {
+			const parsed = JSON.parse('{"name":"a"}')
+			parsed.fallback = fallback
+			const error = captureError(
+				() => new Template({ name: 'n', content: 'c', placeholders: [parsed] }),
+			)
+			expect(isTemplateError(error) && error.code === 'INVALID').toBe(true)
+		}
+	})
 })
 
 describe('Template#parameters', () => {
@@ -303,6 +355,29 @@ describe('Template#definition', () => {
 		expect(definition.description).toBeUndefined()
 		expect(definition.category).toBeUndefined()
 		expect(definition.tags).toBeUndefined()
+		expect(isTemplateDefinition(definition)).toBe(true)
+		expect(templateDefinitionContract.is(definition)).toBe(true)
+	})
+
+	it('produces a sound definition accepted by isTemplateDefinition and templateDefinitionContract', () => {
+		const instance = new Template({
+			id: 'card',
+			name: 'card',
+			content: 'City: {{city}}',
+			placeholders: [
+				{
+					name: 'city',
+					path: ['address', 'city'],
+					required: false,
+					fallback: { name: 'Reno' },
+					description: 'City name',
+				},
+			],
+		})
+
+		const definition = instance.definition()
+		expect(isTemplateDefinition(definition)).toBe(true)
+		expect(templateDefinitionContract.is(definition)).toBe(true)
 	})
 })
 

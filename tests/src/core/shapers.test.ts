@@ -4,6 +4,8 @@ import {
 	isTemplateError,
 	placeholderShape,
 	sanitizeTemplateHTML,
+	templateDefinitionShape,
+	templatePlaceholderShape,
 	templateToHTML,
 	templateToMarkdown,
 } from '@src/core'
@@ -46,6 +48,67 @@ describe('placeholderShape', () => {
 	it('builds an empty object shape for no placeholders', () => {
 		const contract = createContract(placeholderShape([]))
 		expect(contract.schema.required ?? []).toEqual([])
+	})
+})
+
+describe('templatePlaceholderShape', () => {
+	it('compiles a contract accepting valid placeholders and rejecting invalid ones', () => {
+		const contract = createContract(templatePlaceholderShape)
+		expect(contract.is({ name: 'city' })).toBe(true)
+		expect(
+			contract.is({
+				name: 'city',
+				path: ['user', 'city'],
+				required: false,
+				fallback: ['NYC'],
+				description: 'City',
+			}),
+		).toBe(true)
+		expect(contract.is({ name: '' })).toBe(false)
+		expect(contract.is({ name: 'city', path: [] })).toBe(false)
+		expect(contract.is({ name: 'city', path: [''] })).toBe(false)
+		expect(contract.is({ name: 'city', fallback: Number.NaN })).toBe(false)
+		expect(contract.is({ name: 'city', extra: true })).toBe(false)
+	})
+})
+
+describe('templateDefinitionShape', () => {
+	it('compiles a contract accepting valid definitions and rejecting invalid ones', () => {
+		const contract = createContract(templateDefinitionShape)
+		expect(
+			contract.is({
+				id: 'greeting',
+				name: 'greeting',
+				content: 'Hi {{name}}',
+				placeholders: [{ name: 'name', fallback: 'Friend' }],
+				tags: ['demo'],
+			}),
+		).toBe(true)
+		expect(
+			contract.is({
+				id: '',
+				name: 'greeting',
+				content: 'Hi',
+				placeholders: [],
+			}),
+		).toBe(false)
+		expect(
+			contract.is({
+				id: 'greeting',
+				name: 'greeting',
+				content: 'Hi',
+				placeholders: [{ name: 'name', fallback: Number.POSITIVE_INFINITY }],
+			}),
+		).toBe(false)
+		expect(
+			contract.is({
+				id: 'greeting',
+				name: 'greeting',
+				content: 'Hi',
+				placeholders: [],
+				extra: true,
+			}),
+		).toBe(false)
 	})
 })
 

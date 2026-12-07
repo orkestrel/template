@@ -2,11 +2,13 @@ import type { TemplateDocument, TemplateExpression, TemplateNode } from '@src/co
 import {
 	compileTemplate,
 	isTemplateComparison,
+	isTemplateDefinition,
 	isTemplateDocument,
 	isTemplateErrorCode,
 	isTemplateExpression,
 	isTemplateNamespace,
 	isTemplateNode,
+	isTemplatePlaceholder,
 	isTemplateSpan,
 	isTemplateTarget,
 	TEMPLATE_ERROR_CODES,
@@ -191,5 +193,125 @@ describe('isTemplateNode and isTemplateDocument', () => {
 		}
 		expect(isTemplateNode(deep)).toBe(false)
 		expect(isTemplateDocument({ syntax: 'text', value: 'not a doc' })).toBe(false)
+	})
+})
+
+describe('isTemplatePlaceholder', () => {
+	it('accepts minimal and full placeholder records', () => {
+		expect(isTemplatePlaceholder({ name: 'city' })).toBe(true)
+		expect(
+			isTemplatePlaceholder({
+				name: 'city',
+				path: 'user.city',
+				required: false,
+				fallback: 'NYC',
+				description: 'Target city',
+			}),
+		).toBe(true)
+		expect(
+			isTemplatePlaceholder({
+				name: 'city',
+				path: ['user', 'city'],
+				required: true,
+				fallback: { default: ['NYC', 1, true, null] },
+			}),
+		).toBe(true)
+	})
+
+	it('rejects empty names, empty paths, non-JSON fallbacks, extra keys, and own undefined fields', () => {
+		expect(isTemplatePlaceholder(null)).toBe(false)
+		expect(isTemplatePlaceholder([])).toBe(false)
+		expect(isTemplatePlaceholder({})).toBe(false)
+		expect(isTemplatePlaceholder({ name: '' })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', path: '' })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', path: [] })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', path: ['user', ''] })).toBe(false)
+		const sparsePath: unknown[] = ['user']
+		sparsePath[2] = 'city'
+		expect(isTemplatePlaceholder({ name: 'city', path: sparsePath })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', required: 'yes' })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', fallback: Number.NaN })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', fallback: Number.POSITIVE_INFINITY })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', fallback: () => 'x' })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', fallback: new Map() })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', fallback: undefined })).toBe(false)
+		const cyclic: Record<string, unknown> = {}
+		cyclic.self = cyclic
+		expect(isTemplatePlaceholder({ name: 'city', fallback: cyclic })).toBe(false)
+		expect(isTemplatePlaceholder({ name: 'city', extra: true })).toBe(false)
+	})
+})
+
+describe('isTemplateDefinition', () => {
+	it('accepts minimal and full template definition records', () => {
+		expect(
+			isTemplateDefinition({
+				id: 'greeting',
+				name: 'greeting',
+				content: 'Hi {{name}}',
+				placeholders: [],
+			}),
+		).toBe(true)
+		expect(
+			isTemplateDefinition({
+				id: 'greeting',
+				name: 'greeting',
+				content: '',
+				placeholders: [{ name: 'name', fallback: 'Ada' }],
+				summary: 'A greeting',
+				description: 'Greets someone by name',
+				category: 'social',
+				tags: ['greeting', 'demo'],
+			}),
+		).toBe(true)
+	})
+
+	it('rejects empty ids or names, invalid placeholders, extra keys, and own undefined fields', () => {
+		expect(isTemplateDefinition(null)).toBe(false)
+		expect(isTemplateDefinition([])).toBe(false)
+		expect(
+			isTemplateDefinition({ id: '', name: 'greeting', content: 'Hi', placeholders: [] }),
+		).toBe(false)
+		expect(
+			isTemplateDefinition({ id: 'greeting', name: '', content: 'Hi', placeholders: [] }),
+		).toBe(false)
+		expect(
+			isTemplateDefinition({ id: 'greeting', name: 'greeting', content: 123, placeholders: [] }),
+		).toBe(false)
+		expect(
+			isTemplateDefinition({
+				id: 'greeting',
+				name: 'greeting',
+				content: 'Hi',
+				placeholders: [{ name: '' }],
+			}),
+		).toBe(false)
+		expect(
+			isTemplateDefinition({
+				id: 'greeting',
+				name: 'greeting',
+				content: 'Hi',
+				placeholders: [],
+				tags: [1],
+			}),
+		).toBe(false)
+		expect(
+			isTemplateDefinition({
+				id: 'greeting',
+				name: 'greeting',
+				content: 'Hi',
+				placeholders: [],
+				summary: undefined,
+			}),
+		).toBe(false)
+		expect(
+			isTemplateDefinition({
+				id: 'greeting',
+				name: 'greeting',
+				content: 'Hi',
+				placeholders: [],
+				extra: true,
+			}),
+		).toBe(false)
 	})
 })

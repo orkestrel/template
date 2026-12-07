@@ -8,7 +8,17 @@ import type {
 	TemplateHTMLOptions,
 	TemplatePlaceholder,
 } from './types.js'
-import { isArray, isString, objectShape, optionalShape, stringShape } from '@orkestrel/contract'
+import {
+	arrayShape,
+	booleanShape,
+	isArray,
+	isString,
+	jsonShape,
+	objectShape,
+	optionalShape,
+	stringShape,
+	unionShape,
+} from '@orkestrel/contract'
 import { HTML, isHTMLDocument, isHTMLNode, mergeText } from '@orkestrel/html'
 import { htmlToMarkdown, isBlockNode, isInlineNode, markdownToHTML } from '@orkestrel/markdown'
 import { compileTemplate } from './compilers.js'
@@ -24,6 +34,54 @@ import { isTemplateDocument } from './validators.js'
 // The templates shape and projection inventory — layers over `helpers.ts` and
 // `validators.ts`, so constructing `@orkestrel/html`'s `HTML` sanitizer here
 // keeps the leaf pair strictly class-free.
+
+/**
+ * Shapes a {@link TemplatePlaceholder} record in lockstep with `isTemplatePlaceholder`.
+ *
+ * @example
+ * ```ts
+ * import { createContract } from '@orkestrel/contract'
+ * import { templatePlaceholderShape } from '@orkestrel/template'
+ *
+ * createContract(templatePlaceholderShape).is({ name: 'city' }) // true
+ * ```
+ */
+export const templatePlaceholderShape: ContractShape = objectShape({
+	name: stringShape({ min: 1 }),
+	path: optionalShape(
+		unionShape(stringShape({ min: 1 }), arrayShape(stringShape({ min: 1 }), { min: 1 })),
+	),
+	required: optionalShape(booleanShape()),
+	fallback: optionalShape(jsonShape()),
+	description: optionalShape(stringShape()),
+})
+
+/**
+ * Shapes a {@link TemplateDefinition} record in lockstep with `isTemplateDefinition`.
+ *
+ * @example
+ * ```ts
+ * import { createContract } from '@orkestrel/contract'
+ * import { templateDefinitionShape } from '@orkestrel/template'
+ *
+ * createContract(templateDefinitionShape).is({
+ * 	id: 'greeting',
+ * 	name: 'greeting',
+ * 	content: 'Hi {{name}}',
+ * 	placeholders: [{ name: 'name' }],
+ * }) // true
+ * ```
+ */
+export const templateDefinitionShape: ContractShape = objectShape({
+	id: stringShape({ min: 1 }),
+	name: stringShape({ min: 1 }),
+	content: stringShape(),
+	placeholders: arrayShape(templatePlaceholderShape),
+	summary: optionalShape(stringShape()),
+	description: optionalShape(stringShape()),
+	category: optionalShape(stringShape()),
+	tags: optionalShape(arrayShape(stringShape())),
+})
 
 /**
  * Builds the `@orkestrel/contract` object shape describing a template's

@@ -10,7 +10,14 @@ import type {
 	TemplateTreeInterface,
 	TemplateValidationResult,
 } from '../types.js'
-import { createContract, isArray, isString, schemaToParameters } from '@orkestrel/contract'
+import {
+	createContract,
+	isArray,
+	isJSONValue,
+	isNonEmptyString,
+	isString,
+	schemaToParameters,
+} from '@orkestrel/contract'
 import { compilePlainTemplate } from '../compilers.js'
 import { DEFAULT_LOCALE, DEFAULT_MISSING_POLICY, FILL_PATTERN } from '../constants.js'
 import { fillTemplate, resolveToken } from '../helpers.js'
@@ -27,7 +34,7 @@ import { TemplateTree } from './TemplateTree.js'
  * overridable per `fill` call. Its `parameters()` contract (built from
  * `placeholders` through `placeholderShape`) compiles once, in the constructor.
  *
- * @throws {@link TemplateError} Thrown when `options.placeholders` declares a duplicate `name` or an empty `path` (coded `INVALID`)
+ * @throws {@link TemplateError} Thrown when `options.id` or `options.name` is empty, or when `options.placeholders` declares an empty or duplicate `name`, an empty `path`, or a non-JSON-serializable `fallback` (coded `INVALID`)
  *
  * @example
  * ```ts
@@ -49,22 +56,51 @@ export class Template implements TemplateInterface {
 	readonly tags?: readonly string[]
 
 	constructor(options: TemplateOptions) {
+		if (options.id !== undefined && !isNonEmptyString(options.id)) {
+			throw new TemplateError('INVALID', 'Template id must be a non-empty string.', {
+				id: options.id,
+			})
+		}
+		if (!isNonEmptyString(options.name)) {
+			throw new TemplateError('INVALID', 'Template name must be a non-empty string.', {
+				name: options.name,
+			})
+		}
 		const placeholders = options.placeholders ?? []
 		Iterator.from(placeholders).reduce<readonly string[]>((names, placeholder) => {
+			if (!isNonEmptyString(placeholder.name)) {
+				throw new TemplateError('INVALID', 'Placeholder name must be a non-empty string.', {
+					name: placeholder.name,
+				})
+			}
 			if (names.includes(placeholder.name)) {
 				throw new TemplateError('INVALID', `Duplicate placeholder name: ${placeholder.name}`, {
 					name: placeholder.name,
 				})
 			}
-			const name = placeholder.name
-			if (isArray(placeholder.path) && placeholder.path.length === 0) {
+			const path = placeholder.path
+			if (
+				path !== undefined &&
+				(isString(path)
+					? path.length === 0
+					: !isArray(path) ||
+						path.length === 0 ||
+						path.some((segment) => !isNonEmptyString(segment)))
+			) {
 				throw new TemplateError(
 					'INVALID',
 					`Placeholder path must not be empty: ${placeholder.name}`,
 					{ name: placeholder.name },
 				)
 			}
-			return [...names, name]
+			if (placeholder.fallback !== undefined && !isJSONValue(placeholder.fallback)) {
+				throw new TemplateError(
+					'INVALID',
+					`Placeholder fallback must be JSON-serializable: ${placeholder.name}`,
+					{ name: placeholder.name },
+				)
+			}
+			return [...names, placeholder.name]
 		}, [])
 
 		this.id = isString(options.id) ? options.id : crypto.randomUUID()

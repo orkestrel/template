@@ -1,25 +1,35 @@
+import type { Guard } from '@orkestrel/contract'
 import type {
 	TemplateComparison,
+	TemplateDefinition,
 	TemplateDocument,
 	TemplateErrorCode,
 	TemplateExpression,
 	TemplateNamespace,
 	TemplateNode,
 	TemplateOperator,
+	TemplatePlaceholder,
 	TemplateSpan,
 	TemplateTarget,
 	TemplateUnaryOperator,
 } from './types.js'
 import {
+	arrayOf,
 	holds,
 	isArray,
 	isBoolean,
 	isFiniteNumber,
+	isJSONValue,
 	isMap,
+	isNonEmptyArray,
+	isNonEmptyString,
 	isNonNegativeInteger,
 	isObject,
 	isRecord,
 	isString,
+	recordOf,
+	unionOf,
+	whereOf,
 } from '@orkestrel/contract'
 import { isHTMLDocument, MAX_DEPTH } from '@orkestrel/html'
 import { isMarkdownDocument } from '@orkestrel/markdown'
@@ -437,3 +447,50 @@ export function isTemplateNode(
 export function isTemplateDocument(value: unknown): value is TemplateDocument {
 	return isTemplateNode(value) && value.syntax === 'document'
 }
+
+/**
+ * Checks whether an unknown value is a valid {@link TemplatePlaceholder} record.
+ *
+ * @example
+ * ```ts
+ * import { isTemplatePlaceholder } from '@orkestrel/template'
+ *
+ * isTemplatePlaceholder({ name: 'city' }) // true
+ * isTemplatePlaceholder({ name: '' }) // false
+ * ```
+ */
+export const isTemplatePlaceholder: Guard<TemplatePlaceholder> = recordOf(
+	{
+		name: isNonEmptyString,
+		path: unionOf(isNonEmptyString, whereOf(arrayOf(isNonEmptyString), isNonEmptyArray)),
+		required: isBoolean,
+		fallback: isJSONValue,
+		description: isString,
+	},
+	['path', 'required', 'fallback', 'description'],
+)
+
+/**
+ * Checks whether an unknown value is a valid {@link TemplateDefinition} record.
+ *
+ * @example
+ * ```ts
+ * import { isTemplateDefinition } from '@orkestrel/template'
+ *
+ * isTemplateDefinition({ id: 'greeting', name: 'greeting', content: 'Hi {{name}}', placeholders: [{ name: 'name' }] }) // true
+ * isTemplateDefinition({ id: '', name: 'greeting', content: 'Hi', placeholders: [] }) // false
+ * ```
+ */
+export const isTemplateDefinition: Guard<TemplateDefinition> = recordOf(
+	{
+		id: isNonEmptyString,
+		name: isNonEmptyString,
+		content: isString,
+		placeholders: arrayOf(isTemplatePlaceholder),
+		summary: isString,
+		description: isString,
+		category: isString,
+		tags: arrayOf(isString),
+	},
+	['summary', 'description', 'category', 'tags'],
+)

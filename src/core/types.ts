@@ -1,4 +1,4 @@
-import type { FieldPath } from '@orkestrel/contract'
+import type { FieldPath, JSONValue } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type { HTMLDocument, HTMLNode, HTMLSanitizeOptions } from '@orkestrel/html'
 import type { MarkdownDocument, MarkdownNode } from '@orkestrel/markdown'
@@ -14,7 +14,7 @@ import type { MarkdownDocument, MarkdownNode } from '@orkestrel/markdown'
 /**
  * Represents one placeholder a {@link TemplateDefinition}'s `content`
  * declares — its lookup name, an optional field path into the values record,
- * whether it is required, and a literal fallback.
+ * whether it is required, and a pure JSON-serializable literal fallback.
  *
  * @remarks
  * `name` is the `{{name}}` token as written in `content`. `path`, when
@@ -22,14 +22,14 @@ import type { MarkdownDocument, MarkdownNode } from '@orkestrel/markdown'
  * {@link FieldPath} rather than a flat `name` lookup on the values record.
  * `required` defaults to `true` when omitted — an unresolved required
  * placeholder is governed by the active {@link MissingPolicy}. `fallback` is
- * a literal substituted when the value is unresolved, regardless of
- * `required`.
+ * a pure JSON-serializable literal substituted when the value is unresolved,
+ * regardless of `required`.
  */
 export interface TemplatePlaceholder {
 	readonly name: string
 	readonly path?: FieldPath
 	readonly required?: boolean
-	readonly fallback?: unknown
+	readonly fallback?: JSONValue
 	readonly description?: string
 }
 
