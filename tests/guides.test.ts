@@ -126,6 +126,10 @@ await new GuideCommand({
 			expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
 		})
 
+		it('documents every behavioral interface with a method table', () => {
+			expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
 		// The equality gate: a `Summary` cell against its export's description paragraph, a
 		// titled fence against the `@example` of that title. `findDrift` owns the comparison
 		// and names both sides; converge the two sides with `npm run docs`, never by
