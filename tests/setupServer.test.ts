@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-	cloneMatrixCaseWithObserved,
 	collectManagerTransitionCases,
 	collectTemplateFillCases,
 	collectTemplateMatrixCases,
@@ -63,15 +62,5 @@ describe('setupServer', () => {
 		expect(fillCases).toHaveLength(30)
 		expect(combined).toHaveLength(132)
 		expect(combined.every((entry) => typeof entry.observed.outcome === 'string')).toBe(true)
-	})
-
-	it('clones a MatrixCase with an altered observed value without mutating the source case', () => {
-		const [sample] = collectManagerTransitionCases()
-		expect(sample).toBeDefined()
-		const mutated =
-			sample !== undefined ? cloneMatrixCaseWithObserved(sample, 'stored', 'diverged') : undefined
-
-		expect(mutated?.observed.stored).toBe('diverged')
-		expect(sample?.observed.stored).not.toBe('diverged')
 	})
 })

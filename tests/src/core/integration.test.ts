@@ -27,6 +27,7 @@ import {
 	collectMatrixOwed,
 	dropMatrixRow,
 	filterMatrixDistinct,
+	replaceMatrixObserved,
 	replaceMatrixOutcome,
 	replaceMatrixWhy,
 	scanMatrix,
@@ -41,7 +42,6 @@ import {
 import { readMatrix } from '@orkestrel/test/server'
 import { describe, expect, it } from 'vitest'
 import {
-	cloneMatrixCaseWithObserved,
 	collectManagerTransitionCases,
 	collectTemplateFillCases,
 	collectTemplateMatrixCases,
@@ -790,11 +790,11 @@ describe('integration — matrix planted-fault negative controls', () => {
 
 		const storedDiverged =
 			destroyCase !== undefined
-				? cloneMatrixCaseWithObserved(destroyCase, 'stored', 'present')
+				? replaceMatrixObserved(destroyCase, 'stored', 'present')
 				: undefined
 		const emitsDiverged =
 			registerCase !== undefined
-				? cloneMatrixCaseWithObserved(registerCase, 'emits', 'register')
+				? replaceMatrixObserved(registerCase, 'emits', 'register')
 				: undefined
 		const storedFindings =
 			storedDiverged !== undefined

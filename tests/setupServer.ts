@@ -1,4 +1,4 @@
-import type { MatrixCase, MatrixValue } from '@orkestrel/test'
+import type { MatrixCase } from '@orkestrel/test'
 import type {
 	MissingPolicy,
 	TemplateFillValues,
@@ -369,16 +369,4 @@ export function collectTemplateFillCases(): readonly MatrixCase[] {
 /** Collects deduplicated `MatrixCase` records across both manager and fill surfaces. */
 export function collectTemplateMatrixCases(): readonly MatrixCase[] {
 	return filterMatrixDistinct([...collectManagerTransitionCases(), ...collectTemplateFillCases()])
-}
-
-/** Clones a `MatrixCase` with one observed outcome value overwritten for negative-control testing. */
-export function cloneMatrixCaseWithObserved(
-	entry: MatrixCase,
-	key: string,
-	value: MatrixValue,
-): MatrixCase {
-	return {
-		...entry,
-		observed: { ...entry.observed, [key]: value },
-	}
 }
