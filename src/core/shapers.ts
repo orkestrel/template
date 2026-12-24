@@ -209,10 +209,11 @@ export function templateToHTML(
  * values sanitize through `sanitizeTemplateHTML`, project through
  * `htmlToMarkdown`, and sanitize URL schemes; embedded `MarkdownNode` values
  * sanitize URL schemes by unwrapping unsafe `LinkNode` elements and dropping
- * unsafe `ImageNode` elements. `@orkestrel/markdown` has no raw-HTML AST node
- * and emits `TextRun` text verbatim in `renderMarkdown`, so callers targeting a
- * third-party raw-HTML Markdown renderer must use `templateToHTML` or sanitize
- * at that HTML boundary.
+ * unsafe `ImageNode` and `DefinitionNode` elements. `markdownToHTML` projects
+ * `HTMLBlockNode` and `HTMLTagNode` as escaped text rather than HTML elements,
+ * while `renderMarkdown` emits them and `TextRun` text verbatim, so callers
+ * targeting a third-party raw-HTML Markdown renderer must use `templateToHTML`
+ * or sanitize at that HTML boundary.
  *
  * @param source - A compiled {@link TemplateDocument} or Jinja source string
  * @param values - Optional runtime values record

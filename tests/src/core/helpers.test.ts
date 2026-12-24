@@ -952,6 +952,66 @@ describe('restoreMarkdownBlock', () => {
 		expect(restoreMarkdownBlock({ element: 'rule' }, pattern, [])).toEqual({
 			element: 'rule',
 		})
+		expect(
+			restoreMarkdownBlock({ element: 'html', value: '<div>\uE000\uE0010\uE003</div>' }, pattern, [
+				'a\nb',
+			]),
+		).toEqual({
+			element: 'html',
+			value: '<div>a\nb</div>',
+		})
+		expect(
+			restoreMarkdownBlock(
+				{
+					element: 'definition',
+					label: '\uE000\uE0010\uE003',
+					href: 'https://example.com/\uE000\uE0011\uE003',
+					title: '\uE000\uE0012\uE003',
+				},
+				pattern,
+				['ref\n1', 'p\nq', 'Title\nSub'],
+			),
+		).toEqual({
+			element: 'definition',
+			label: 'ref 1',
+			href: 'https://example.com/p q',
+			title: 'Title Sub',
+		})
+		expect(
+			restoreMarkdownInlines(
+				[{ element: 'tag', value: '<span title="\uE000\uE0010\uE003">' }],
+				pattern,
+				['a\nb'],
+			),
+		).toEqual([{ element: 'tag', value: '<span title="a b">' }])
+		expect(
+			sanitizeTemplateMarkdown({
+				element: 'definition',
+				label: 'bad',
+				href: 'javascript:alert(1)',
+			}),
+		).toBeUndefined()
+		expect(
+			sanitizeTemplateMarkdown({
+				element: 'definition',
+				label: 'ok',
+				href: 'https://example.com',
+				title: 'Site',
+			}),
+		).toEqual({
+			element: 'definition',
+			label: 'ok',
+			href: 'https://example.com',
+			title: 'Site',
+		})
+		expect(sanitizeTemplateMarkdown({ element: 'tag', value: '<br\n/>' })).toEqual({
+			element: 'tag',
+			value: '<br />',
+		})
+		expect(sanitizeTemplateMarkdown({ element: 'html', value: '<div>hi</div>' })).toEqual({
+			element: 'html',
+			value: '<div>hi</div>',
+		})
 		expect(restoreMarkdownBlock(heading, pattern, ['x'], MAX_DEPTH)).toBe(heading)
 	})
 })

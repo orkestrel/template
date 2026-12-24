@@ -3428,13 +3428,25 @@ export function sanitizeTemplateMarkdownInlines(
 			})
 			continue
 		}
+		if (child.element === 'tag') {
+			sanitized.push({
+				element: 'tag',
+				value: normalizeTemplateMarkdownText(child.value),
+			})
+			continue
+		}
 		if (child.element === 'link') {
 			const children = sanitizeTemplateMarkdownInlines(child.children, options, depth + 1)
 			const cleanHref = sanitizeURL(child.href, schemes)
 			if (cleanHref === '') {
 				for (const inner of children) sanitized.push(inner)
 			} else {
-				sanitized.push({ element: 'link', href: cleanHref, children })
+				sanitized.push({
+					element: 'link',
+					href: cleanHref,
+					...(child.title !== undefined ? { title: child.title } : {}),
+					children,
+				})
 			}
 			continue
 		}
@@ -3444,6 +3456,7 @@ export function sanitizeTemplateMarkdownInlines(
 				sanitized.push({
 					element: 'image',
 					src: cleanSrc,
+					...(child.title !== undefined ? { title: child.title } : {}),
 					children: sanitizeTemplateMarkdownInlines(child.children, options, depth + 1),
 				})
 			}
@@ -3496,7 +3509,8 @@ export function sanitizeTemplateMarkdownBlocks(
 /**
  * Sanitizes a `@orkestrel/markdown` node recursively by unwrapping any
  * `LinkNode` whose `href` fails `sanitizeURL`, dropping any `ImageNode` whose
- * `src` fails `sanitizeURL`, collapsing `CodeSpanNode` line breaks, and
+ * `src` fails `sanitizeURL` or `DefinitionNode` whose `href` fails
+ * `sanitizeURL`, collapsing `CodeSpanNode` and `HTMLTagNode` line breaks, and
  * sanitizing `CodeBlockNode` fence languages.
  *
  * @param node - The markdown AST node to sanitize
@@ -3523,12 +3537,28 @@ export function sanitizeTemplateMarkdown(
 		case 'text':
 		case 'break':
 		case 'rule':
+		case 'html':
 			return node
 		case 'code':
 			return {
 				element: 'code',
 				value: normalizeTemplateMarkdownText(node.value),
 			}
+		case 'tag':
+			return {
+				element: 'tag',
+				value: normalizeTemplateMarkdownText(node.value),
+			}
+		case 'definition': {
+			const cleanHref = sanitizeURL(node.href, schemes)
+			if (cleanHref === '') return undefined
+			return {
+				element: 'definition',
+				label: node.label,
+				href: cleanHref,
+				...(node.title !== undefined ? { title: node.title } : {}),
+			}
+		}
 		case 'fence': {
 			const lang = node.lang !== undefined ? sanitizeTemplateMarkdownLanguage(node.lang) : undefined
 			return {
@@ -3543,6 +3573,7 @@ export function sanitizeTemplateMarkdown(
 			return {
 				element: 'image',
 				src: cleanSrc,
+				...(node.title !== undefined ? { title: node.title } : {}),
 				children: sanitizeTemplateMarkdownInlines(node.children, options, depth + 1),
 			}
 		}
@@ -3557,7 +3588,12 @@ export function sanitizeTemplateMarkdown(
 					value: children.map((child) => flattenText(child)).join(''),
 				}
 			}
-			return { element: 'link', href: cleanHref, children }
+			return {
+				element: 'link',
+				href: cleanHref,
+				...(node.title !== undefined ? { title: node.title } : {}),
+				children,
+			}
 		}
 		case 'emphasis':
 			return {
@@ -3699,6 +3735,13 @@ export function restoreMarkdownInlines(
 						restoreMarkdownText(node.value, pattern, inlineFills),
 					),
 				}
+			case 'tag':
+				return {
+					element: 'tag',
+					value: normalizeTemplateMarkdownText(
+						restoreMarkdownText(node.value, pattern, inlineFills),
+					),
+				}
 			case 'break':
 				return node
 			case 'emphasis':
@@ -3707,18 +3750,30 @@ export function restoreMarkdownInlines(
 					strong: node.strong,
 					children: restoreMarkdownInlines(node.children, pattern, inlineFills, depth + 1),
 				}
-			case 'link':
+			case 'link': {
+				const title =
+					node.title !== undefined
+						? normalizeTemplateMarkdownText(restoreMarkdownText(node.title, pattern, inlineFills))
+						: undefined
 				return {
 					element: 'link',
 					href: restoreMarkdownText(node.href, pattern, inlineFills),
+					...(title !== undefined ? { title } : {}),
 					children: restoreMarkdownInlines(node.children, pattern, inlineFills, depth + 1),
 				}
-			case 'image':
+			}
+			case 'image': {
+				const title =
+					node.title !== undefined
+						? normalizeTemplateMarkdownText(restoreMarkdownText(node.title, pattern, inlineFills))
+						: undefined
 				return {
 					element: 'image',
 					src: restoreMarkdownText(node.src, pattern, inlineFills),
+					...(title !== undefined ? { title } : {}),
 					children: restoreMarkdownInlines(node.children, pattern, inlineFills, depth + 1),
 				}
+			}
 		}
 	})
 }
@@ -3751,6 +3806,23 @@ export function restoreMarkdownBlock(
 	switch (node.element) {
 		case 'rule':
 			return node
+		case 'html':
+			return {
+				element: 'html',
+				value: restoreMarkdownText(node.value, pattern, fills),
+			}
+		case 'definition': {
+			const title =
+				node.title !== undefined
+					? normalizeTemplateMarkdownText(restoreMarkdownText(node.title, pattern, fills))
+					: undefined
+			return {
+				element: 'definition',
+				label: normalizeTemplateMarkdownText(restoreMarkdownText(node.label, pattern, fills)),
+				href: normalizeTemplateMarkdownText(restoreMarkdownText(node.href, pattern, fills)),
+				...(title !== undefined ? { title } : {}),
+			}
+		}
 		case 'heading':
 			return {
 				element: 'heading',
